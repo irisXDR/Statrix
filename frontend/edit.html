@@ -5,6 +5,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Sign in to the Statrix administration dashboard.">
+    <meta name="color-scheme" content="dark">
     <title>Admin Login - Statrix</title>
     <link rel="icon" type="image/png" href="/static/images/favicon.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/static/images/logo.png">
@@ -13,7 +15,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://cdnjs.cloudflare.com">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/public.css">
     <link rel="stylesheet" href="/static/css/login.css">
     <link rel="stylesheet" href="/static/css/delight.css">
@@ -51,10 +53,11 @@
                         required
                         autocomplete="current-password"
                         maxlength="128"
+                        aria-describedby="error-message"
                     >
                 </div>
 
-                <div class="error-message hidden" id="error-message">
+                <div class="error-message hidden" id="error-message" role="alert" aria-live="polite">
                     Invalid email or password
                 </div>
 

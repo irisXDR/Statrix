@@ -52,6 +52,16 @@ function escapeHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
+function formatUptimePercent(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return null;
+    if (numeric >= 100) return '100%';
+    return `${numeric.toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    })}%`;
+}
+
 function normalizeBool(value) {
     if (value === true || value === false) return value;
     if (value === 1 || value === 0) return value === 1;
@@ -122,9 +132,17 @@ function getMonitorTypeLabel(type, heartbeatType = '', compact = false) {
 
 
 function toTimestampMs(dateStr) {
+    if (dateStr instanceof Date) {
+        const ms = dateStr.getTime();
+        return Number.isFinite(ms) ? ms : null;
+    }
+    if (typeof dateStr === 'number') {
+        return Number.isFinite(dateStr) ? dateStr : null;
+    }
     if (!dateStr) return null;
-    let utcStr = String(dateStr);
-    if (!utcStr.endsWith('Z') && !utcStr.includes('+') && !utcStr.includes('-', 10)) {
+    let utcStr = String(dateStr).trim();
+    if (!utcStr) return null;
+    if (!/[zZ]$/.test(utcStr) && !/[+-]\d{2}:?\d{2}$/.test(utcStr) && /^\d{4}-\d{2}-\d{2}T/.test(utcStr)) {
         utcStr += 'Z';
     }
     const date = new Date(utcStr);
@@ -132,57 +150,56 @@ function toTimestampMs(dateStr) {
     return Number.isFinite(ms) ? ms : null;
 }
 
+function pluralize(value, unit) {
+    return `${value} ${unit}${value === 1 ? '' : 's'}`;
+}
+
 function formatDurationFromMs(diffMs) {
-    if (!Number.isFinite(diffMs) || diffMs <= 0) return '--';
+    if (!Number.isFinite(diffMs) || diffMs < 0) return '--';
     const totalMinutes = Math.floor(diffMs / (1000 * 60));
+    if (totalMinutes < 1) return '<1m';
+
     const days = Math.floor(totalMinutes / (60 * 24));
     const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
     const minutes = totalMinutes % 60;
-    if (days > 0) return `${days}d ${hours}hr`;
-    if (hours > 0) return `${hours}hr ${minutes}min`;
-    return `${minutes}min`;
+
+    if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+    if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+    return `${minutes}m`;
 }
 
 function formatDuration(dateStr) {
     const ts = toTimestampMs(dateStr);
-    if (!Number.isFinite(ts) || ts <= 0) return 'Since --';
+    if (!Number.isFinite(ts) || ts <= 0) return 'for an unknown duration';
     const diff = Math.max(0, Date.now() - ts);
 
-    const weeks = Math.floor(diff / (7 * 24 * 60 * 60 * 1000));
-    const days = Math.floor((diff % (7 * 24 * 60 * 60 * 1000)) / (24 * 60 * 60 * 1000));
-    const hours = Math.floor((diff % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
-    const minutes = Math.floor((diff % (60 * 60 * 1000)) / (60 * 1000));
-    const seconds = Math.floor((diff % (60 * 1000)) / 1000);
+    const totalMinutes = Math.floor(diff / (60 * 1000));
+    const days = Math.floor(totalMinutes / (60 * 24));
+    const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+    const minutes = totalMinutes % 60;
 
-    if (weeks > 0) {
-        return `Since ${weeks}w ${days}d ago`;
-    }
     if (days > 0) {
-        return `Since ${days}d ago`;
+        const parts = [pluralize(days, 'day')];
+        if (hours > 0 && days < 14) parts.push(pluralize(hours, 'hour'));
+        return `for ${parts.join(' ')}`;
     }
     if (hours > 0) {
-        return `Since ${hours}h ago`;
+        const parts = [pluralize(hours, 'hour')];
+        if (minutes > 0 && hours < 12) parts.push(pluralize(minutes, 'minute'));
+        return `for ${parts.join(' ')}`;
     }
-    if (minutes > 0) {
-        return `Since ${minutes}m ago`;
-    }
-    return `Since ${Math.max(0, seconds)}s ago`;
+    if (minutes > 0) return `for ${pluralize(minutes, 'minute')}`;
+    return 'for less than a minute';
 }
 
-function formatCheckAge(ms) {
-    if (!ms) return '--';
-    const diffMs = Math.max(0, Date.now() - ms);
-    const totalSec = Math.floor(diffMs / 1000);
-    if (totalSec < 60) return `${Math.max(1, totalSec)}s`;
-
-    const totalMin = Math.floor(totalSec / 60);
-    if (totalMin < 60) return `${totalMin}m`;
-
-    const totalHour = Math.floor(totalMin / 60);
-    if (totalHour < 24) return `${totalHour}h`;
-
-    const totalDay = Math.floor(totalHour / 24);
-    return `${totalDay}d`;
+function getDaySuffix(day) {
+    if (day >= 11 && day <= 13) return 'th';
+    switch (day % 10) {
+        case 1: return 'st';
+        case 2: return 'nd';
+        case 3: return 'rd';
+        default: return 'th';
+    }
 }
 
 function formatDate(dateStr) {
@@ -196,25 +213,19 @@ function formatDate(dateStr) {
     return `${day}${suffix} of ${month} ${year}`;
 }
 
-function getDaySuffix(day) {
-    if (day >= 11 && day <= 13) return 'th';
-    switch (day % 10) {
-        case 1: return 'st';
-        case 2: return 'nd';
-        case 3: return 'rd';
-        default: return 'th';
-    }
-}
-
 function formatTimeAgo(dateStr) {
     const ts = toTimestampMs(dateStr);
     if (!Number.isFinite(ts) || ts <= 0) return '--';
     const diff = Math.max(0, Math.floor((Date.now() - ts) / 1000));
 
-    if (diff < 60) return diff + 'sec ago';
-    if (diff < 3600) return Math.floor(diff / 60) + 'min ago';
-    if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
-    return Math.floor(diff / 86400) + 'd ago';
+    if (diff < 5) return 'just now';
+    if (diff < 60) return `${diff} sec ago`;
+    const minutes = Math.floor(diff / 60);
+    if (minutes < 60) return `${minutes} min ago`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
+    const days = Math.floor(hours / 24);
+    return days === 1 ? '1 day ago' : `${days} days ago`;
 }
 
 function formatIncidentTimestamp(value) {

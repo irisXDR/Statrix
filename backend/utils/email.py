@@ -15,7 +15,7 @@ _FAVICON_CID = "statrix-favicon"
 _FAVICON_PATH = Path(__file__).resolve().parents[2] / "frontend" / "static" / "images" / "favicon.png"
 
 
-_FONT = "font-family:'Source Serif 4',Georgia,'Times New Roman',serif;"
+_FONT = "font-family:'Outfit',system-ui,-apple-system,sans-serif;"
 
 _DOWN_TEMPLATE = (
     '<!DOCTYPE html>'

@@ -6,6 +6,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="The requested Statrix monitor report is unavailable.">
+    <meta name="color-scheme" content="dark">
     <title>404 - Monitor Not Found | Statrix</title>
     <link rel="icon" type="image/png" href="/static/images/favicon.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/static/images/logo.png">
@@ -14,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://cdnjs.cloudflare.com">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/public.css">
     <link rel="stylesheet" href="/static/css/delight.css">
     <style>
@@ -89,12 +91,12 @@
             width: 300px;
             height: 300px;
             object-fit: contain;
-            filter: drop-shadow(0 20px 60px rgba(0, 212, 170, 0.4));
+            filter: drop-shadow(0 20px 60px rgba(47, 214, 192, 0.25));
             transition: filter 0.3s;
         }
 
         .astronaut-image:hover {
-            filter: drop-shadow(0 30px 80px rgba(0, 212, 170, 0.6));
+            filter: drop-shadow(0 30px 80px rgba(47, 214, 192, 0.4));
         }
 
         .astronaut-glow {
@@ -104,7 +106,7 @@
             transform: translate(-50%, -50%);
             width: 350px;
             height: 350px;
-            background: radial-gradient(circle, rgba(0, 212, 170, 0.3) 0%, transparent 70%);
+            background: radial-gradient(circle, rgba(47, 214, 192, 0.18) 0%, transparent 70%);
             border-radius: 50%;
             animation: glowPulse 4s ease-in-out infinite;
             pointer-events: none;
@@ -139,25 +141,21 @@
         .title {
             font-size: 36px;
             font-weight: 700;
-            color: #fff;
+            color: var(--text-1);
             margin-bottom: 16px;
-            background: linear-gradient(135deg, #ffffff 0%, #44b6ae 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            background-clip: text;
-            filter: drop-shadow(0 0 20px rgba(68, 182, 174, 0.25));
+            letter-spacing: -0.01em;
         }
 
         .subtitle {
             font-size: 18px;
-            color: #889097;
+            color: var(--text-3);
             margin-bottom: 32px;
             line-height: 1.6;
         }
 
         .message {
             font-size: 16px;
-            color: #889097;
+            color: var(--text-3);
             margin-bottom: 40px;
             max-width: 500px;
             line-height: 1.7;
@@ -185,14 +183,15 @@
         }
 
         .btn-primary {
-            background: linear-gradient(135deg, #44b6ae 0%, #369a93 100%);
-            color: #fff;
-            box-shadow: 0 4px 16px rgba(68, 182, 174, 0.4);
+            background: var(--primary);
+            color: var(--primary-ink);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), var(--shadow-sm);
         }
 
         .btn-primary:hover {
             transform: translateY(-2px);
-            box-shadow: 0 8px 24px rgba(68, 182, 174, 0.6);
+            background: var(--primary-hover);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), var(--shadow-md);
         }
 
         .footer {
@@ -201,13 +200,13 @@
             left: 50%;
             transform: translateX(-50%);
             text-align: center;
-            color: #889097;
+            color: var(--text-3);
             font-size: 12px;
             z-index: 2;
         }
 
         .footer a {
-            color: #44b6ae;
+            color: var(--primary);
             text-decoration: none;
         }
 

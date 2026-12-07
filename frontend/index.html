@@ -6,6 +6,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Public uptime status, service notices, and monitor availability for this Statrix instance.">
+    <meta name="color-scheme" content="dark">
     <title>{{STATUS_PAGE_TITLE}}</title>
     <link rel="icon" type="image/png" href="/static/images/favicon.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/static/images/logo.png">
@@ -14,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://cdnjs.cloudflare.com">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/public.css">
     <link rel="stylesheet" href="/static/css/status-page.css">
     <link rel="stylesheet" href="/static/css/delight.css">
@@ -35,20 +37,26 @@
 
         <div class="status-box">
 
+            <div class="overall-status-banner operational hidden" id="overall-status-banner" role="status">
+                <span class="osb-icon"><i class="fas fa-check" id="osb-icon-i"></i></span>
+                <span class="osb-text" id="osb-text">All Systems Operational</span>
+                <span class="osb-sub" id="osb-sub"></span>
+            </div>
+
             <div class="toolbar">
                 <div class="toolbar-left">
                     <div class="view-toggle">
-                        <button type="button" class="active" onclick="setViewMode('table')" title="Table View">
+                        <button type="button" class="active" data-view="table" onclick="setViewMode('table')" title="Table View" aria-label="Table view">
                             <i class="fas fa-th-list"></i>
                         </button>
-                        <button type="button" onclick="setViewMode('grid')" title="Grid View">
+                        <button type="button" data-view="grid" onclick="setViewMode('grid')" title="Grid View" aria-label="Grid view">
                             <i class="fas fa-th"></i>
                         </button>
                     </div>
                     <div class="search-box">
-                        <input type="text" id="search-input" placeholder="Search...">
-                        <button type="button" onclick="doSearch()" title="Search"><i class="fas fa-search"></i></button>
-                        <button type="button" onclick="clearSearch()" title="Clear"><i class="fas fa-times"></i></button>
+                        <input type="text" id="search-input" placeholder="Search monitors" aria-label="Search monitors">
+                        <button type="button" onclick="doSearch()" title="Search" aria-label="Search"><i class="fas fa-search"></i></button>
+                        <button type="button" onclick="clearSearch()" title="Clear" aria-label="Clear search"><i class="fas fa-times"></i></button>
                     </div>
                 </div>
 
@@ -131,19 +139,8 @@
         let _statusConsecutiveFailures = 0;
         let _lastSuccessfulStatusPayload = null;
 
-        const _loadingMessages = [
-            'Pinging the servers...',
-            'Checking all systems...',
-            'Counting green dots...',
-            'Herding packets...',
-            'Asking the servers how they feel...',
-            'Measuring uptime vibes...',
-            'Consulting the network gods...',
-            'Waking up the monitors...',
-        ];
-
         function randomLoadingMessage() {
-            return _loadingMessages[Math.floor(Math.random() * _loadingMessages.length)];
+            return 'Loading status...';
         }
 
         const DOM = {
@@ -156,8 +153,50 @@
             overallUptime: document.getElementById('overall-uptime'),
             statusIncidentsCard: document.getElementById('status-incidents-card'),
             statusIncidentsList: document.getElementById('status-incidents-list'),
-            statusWarningBanner: document.getElementById('status-warning-banner')
+            statusWarningBanner: document.getElementById('status-warning-banner'),
+            overallBanner: document.getElementById('overall-status-banner'),
+            overallBannerIcon: document.getElementById('osb-icon-i'),
+            overallBannerText: document.getElementById('osb-text'),
+            overallBannerSub: document.getElementById('osb-sub')
         };
+
+        function updateOverallBanner(monitors) {
+            const banner = DOM.overallBanner;
+            if (!banner) return;
+
+            const list = Array.isArray(monitors) ? monitors : [];
+            if (list.length === 0) {
+                banner.classList.add('hidden');
+                return;
+            }
+
+            const downCount = list.filter(m => m.status === 'down' && !normalizeBool(m.maintenance_mode)).length;
+            const partialCount = list.filter(m => {
+                if (normalizeBool(m.maintenance_mode)) return false;
+                const hist = Array.isArray(m.history) ? m.history : [];
+                const latest = hist[hist.length - 1];
+                const s = (latest && typeof latest === 'object') ? latest.status : latest;
+                return m.status === 'unknown' || s === 'partial';
+            }).length;
+
+            banner.classList.remove('hidden', 'operational', 'degraded', 'partial');
+            if (downCount > 0) {
+                banner.classList.add('degraded');
+                DOM.overallBannerIcon.className = 'fas fa-exclamation';
+                DOM.overallBannerText.textContent = downCount === 1
+                    ? 'One system is experiencing issues'
+                    : `${downCount} systems are experiencing issues`;
+            } else if (partialCount > 0) {
+                banner.classList.add('partial');
+                DOM.overallBannerIcon.className = 'fas fa-exclamation';
+                DOM.overallBannerText.textContent = 'Minor service disruption';
+            } else {
+                banner.classList.add('operational');
+                DOM.overallBannerIcon.className = 'fas fa-check';
+                DOM.overallBannerText.textContent = 'All Systems Operational';
+            }
+            DOM.overallBannerSub.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+        }
 
         function syncCountdownDisplays(value) {
             document.querySelectorAll('.date-display .number').forEach((el) => {
@@ -256,14 +295,14 @@
         function setViewMode(mode) {
             viewMode = mode;
             document.querySelectorAll('.view-toggle button').forEach(btn => btn.classList.remove('active'));
-            document.querySelector(`.view-toggle button[onclick="setViewMode('${mode}')"]`).classList.add('active');
+            document.querySelector(`.view-toggle button[data-view="${mode}"]`)?.classList.add('active');
             renderMonitors(filteredMonitors);
         }
 
         function doSearch() {
             const query = DOM.searchInput.value.toLowerCase().trim();
             if (query) {
-                filteredMonitors = allMonitors.filter(m => m.name.toLowerCase().includes(query));
+                filteredMonitors = allMonitors.filter(m => String(m.name || '').toLowerCase().includes(query));
             } else {
                 filteredMonitors = [...allMonitors];
             }
@@ -326,8 +365,19 @@
             return baseUtc;
         }
 
+
+        function getCategoryDomId(category) {
+            const raw = String(category || 'category');
+            const base = raw.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'category';
+            let hash = 0;
+            for (let i = 0; i < raw.length; i++) {
+                hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0;
+            }
+            return `${base}_${Math.abs(hash).toString(36)}`;
+        }
+
         function toggleCategory(categoryName) {
-            const categoryId = categoryName.replace(/[^a-zA-Z0-9]/g, '_');
+            const categoryId = getCategoryDomId(categoryName);
 
             if (collapsedCategories.has(categoryName)) {
                 collapsedCategories.delete(categoryName);
@@ -338,6 +388,7 @@
             const categoryRow = document.querySelector(`.category-card-header[data-category="${categoryId}"]`);
             if (categoryRow) {
                 categoryRow.classList.toggle('collapsed');
+                categoryRow.querySelector('.category-toggle')?.setAttribute('aria-expanded', collapsedCategories.has(categoryName) ? 'false' : 'true');
             }
 
             const contentRows = document.querySelectorAll(`.category-card-body[data-category-content="${categoryId}"]`);
@@ -361,9 +412,14 @@
 
         function renderMonitors(monitors) {
             const container = DOM.monitorsContainer;
+            updateOverallBanner(allMonitors);
 
             if (!monitors || monitors.length === 0) {
-                container.innerHTML = '<div class="loading">No monitors yet. Your dashboard awaits its first heartbeat.</div>';
+                const query = DOM.searchInput?.value?.trim() || '';
+                const message = query
+                    ? 'No monitors match your search.'
+                    : 'No public monitors are available yet.';
+                container.innerHTML = `<div class="loading empty-state">${message}</div>`;
                 return;
             }
 
@@ -400,7 +456,7 @@
             const collapsedClass = isCollapsed ? 'collapsed' : '';
             const bodyCollapsedClass = isCollapsed ? 'collapsed-row' : '';
             const dateHeaders = getDateHeaders();
-            const categoryId = category.replace(/[^a-zA-Z0-9]/g, '_');
+            const categoryId = getCategoryDomId(category);
 
             let bodyHtml = '';
 
@@ -422,20 +478,22 @@
 
             return `
                 <section class="category-card">
-                    <table class="status-table category-table">
+                    <table class="status-table category-table ${viewMode === 'grid' ? 'grid-mode' : ''}">
                         <thead>
-                            <tr class="category-row category-card-header ${collapsedClass}" data-category="${categoryId}" data-category-name="${escapeHtml(category)}" onclick="toggleCategory(this.dataset.categoryName)">
+                            <tr class="category-row category-card-header ${collapsedClass}" data-category="${categoryId}">
                                 <th class="category-cell" colspan="2">
-                                    <div class="category-cell-inner">
-                                        <i class="fas fa-chevron-down chevron"></i>
-                                        <span class="category-title">${escapeHtml(category)}</span>
-                                    </div>
+                                    <button type="button" class="category-toggle" data-category-name="${escapeHtml(category)}" onclick="toggleCategory(this.dataset.categoryName)" aria-expanded="${isCollapsed ? 'false' : 'true'}" aria-controls="category-content-${categoryId}">
+                                        <span class="category-cell-inner">
+                                            <i class="fas fa-chevron-down chevron" aria-hidden="true"></i>
+                                            <span class="category-title">${escapeHtml(category)}</span>
+                                        </span>
+                                    </button>
                                 </th>
                                 <th>Uptime</th>
                                 ${dateHeaders.map(d => `<th class="date-header">${d}</th>`).join('')}
                             </tr>
                         </thead>
-                        <tbody class="category-card-body ${bodyCollapsedClass}" data-category-content="${categoryId}">
+                        <tbody class="category-card-body ${bodyCollapsedClass}" data-category-content="${categoryId}" id="category-content-${categoryId}">
                             ${bodyHtml}
                         </tbody>
                     </table>
@@ -451,11 +509,11 @@
         function formatBitsPerSec(bitsPerSec) {
             const v = Math.max(0, Number(bitsPerSec) || 0);
             const kbps = v / 1000;
-            if (kbps < 1000) return `${Math.round(kbps)}kbps`;
+            if (kbps < 1000) return `${Math.round(kbps)} kbps`;
             const mbps = kbps / 1000;
-            if (mbps < 1000) return `${mbps.toFixed(2)}Mbps`;
+            if (mbps < 1000) return `${mbps.toFixed(2)} Mbps`;
             const gbps = mbps / 1000;
-            return `${gbps.toFixed(2)}Gbps`;
+            return `${gbps.toFixed(2)} Gbps`;
         }
 
         function formatDowntimeDuration(minutes) {
@@ -500,12 +558,12 @@
             const pctWidth = (v) => Math.min(100, Math.max(0, v ?? 0));
 
             function fmtNet(bytesPerSec) {
-                if (bytesPerSec == null || bytesPerSec === 0) return '0kbps';
+                if (bytesPerSec == null || bytesPerSec === 0) return '0 kbps';
                 const bps = bytesPerSec * 8;
-                if (bps < 1000) return bps.toFixed(0) + 'bps';
-                if (bps < 1000000) return (bps / 1000).toFixed(2) + 'kbps';
-                if (bps < 1000000000) return (bps / 1000000).toFixed(2) + 'Mbps';
-                return (bps / 1000000000).toFixed(2) + 'Gbps';
+                if (bps < 1000) return bps.toFixed(0) + ' bps';
+                if (bps < 1000000) return (bps / 1000).toFixed(2) + ' kbps';
+                if (bps < 1000000000) return (bps / 1000000).toFixed(2) + ' Mbps';
+                return (bps / 1000000000).toFixed(2) + ' Gbps';
             }
 
             const cpuTitle = `IOWait ${ioWait != null ? ioWait.toFixed(2) : '0.00'}%&#10;Steal ${steal != null ? steal.toFixed(2) : '0.00'}%&#10;CPU ${cpu != null ? cpu.toFixed(2) : '0.00'}%`;
@@ -524,7 +582,7 @@
                     <div class="response-bar" title="${cpuTitle}"><div class="response-bar-fill bar1" style="width: ${pctWidth(cpu)}%"></div></div>
                     <div class="response-bar" title="${ramTitle}"><div class="response-bar-fill bar2" style="width: ${pctWidth(ram)}%"></div></div>
                     <div class="response-bar" title="${diskTitle}"><div class="response-bar-fill bar3" style="width: ${pctWidth(disk)}%"></div></div>
-                    <div class="response-bar" title="${netTitle}"><div class="response-bar-fill" style="width: ${totalPct}%; background: linear-gradient(to right, #5cb85c ${inRatio}%, #5bc0de ${inRatio}%);"></div></div>
+                    <div class="response-bar" title="${netTitle}"><div class="response-bar-fill" style="width: ${totalPct}%; background: linear-gradient(to right, #34d399 ${inRatio}%, #60a5fa ${inRatio}%);"></div></div>
                 </div>
             `;
         }
@@ -537,7 +595,7 @@
             const statusClass = isMaintenance ? 'maintenance' : (isUp ? '' : (isDown ? 'down' : 'unknown'));
             const statusIcon = isMaintenance ? 'arrow-up' : (isUp ? 'arrow-up' : (isDown ? 'arrow-down' : 'question'));
             const uptimeValue = (m.uptime_percentage !== undefined && m.uptime_percentage !== null)
-                ? m.uptime_percentage.toFixed(4)
+                ? formatUptimePercent(m.uptime_percentage)
                 : null;
             const reportUrl = isServerAgent
                 ? `/report.html?id=${m.id}&type=heartbeat&heartbeat_type=server_agent`
@@ -609,7 +667,7 @@
             const nameDisplay = isPublic
                 ? `<a href="${reportUrl}">${safeName}</a>`
                 : `<span class="text-white">${safeName}</span>`;
-            const uptimeLabel = uptimeValue !== null ? `${uptimeValue}%` : '--';
+            const uptimeLabel = uptimeValue !== null ? uptimeValue : '--';
             const uptimeDisplay = (isPublic && uptimeValue !== null)
                 ? `<a href="${reportUrl}">${uptimeLabel}</a>`
                 : `<span class="text-primary">${uptimeLabel}</span>`;
@@ -639,7 +697,7 @@
             const statusClass = isMaintenance ? 'maintenance' : (isUp ? '' : (isDown ? 'down' : 'unknown'));
             const statusIcon = isMaintenance ? 'arrow-up' : (isUp ? 'arrow-up' : (isDown ? 'arrow-down' : 'question'));
             const uptimeValue = (m.uptime_percentage !== undefined && m.uptime_percentage !== null)
-                ? m.uptime_percentage.toFixed(4)
+                ? formatUptimePercent(m.uptime_percentage)
                 : null;
 
             const metrics = m.metrics || {};
@@ -729,7 +787,7 @@
             const nameDisplay = isPublic
                 ? `<a href="${reportUrl}"><strong>${safeName}</strong></a>`
                 : `<span class="text-white"><strong>${safeName}</strong></span>`;
-            const uptimeLabel = uptimeValue !== null ? `${uptimeValue}%` : '--';
+            const uptimeLabel = uptimeValue !== null ? uptimeValue : '--';
             const uptimeDisplay = (isPublic && uptimeValue !== null)
                 ? `<a href="${reportUrl}">${uptimeLabel}</a>`
                 : `<span class="text-primary">${uptimeLabel}</span>`;
@@ -792,7 +850,7 @@
                         allMonitors = _lastSuccessfulStatusPayload.monitors || [];
                         filteredMonitors = [...allMonitors];
                         const lastUptime = (_lastSuccessfulStatusPayload.overall_uptime !== undefined && _lastSuccessfulStatusPayload.overall_uptime !== null)
-                            ? _lastSuccessfulStatusPayload.overall_uptime.toFixed(4) + '%'
+                            ? (formatUptimePercent(_lastSuccessfulStatusPayload.overall_uptime) || 'N/A')
                             : '--%';
                         DOM.overallUptime.textContent = lastUptime;
                         renderStatusIncidents(_lastSuccessfulStatusPayload.status_incidents || []);
@@ -815,14 +873,14 @@
                 filteredMonitors = [...allMonitors];
 
                 const uptimeValue = (data.overall_uptime !== undefined && data.overall_uptime !== null)
-                    ? data.overall_uptime.toFixed(4) + '%'
+                    ? (formatUptimePercent(data.overall_uptime) || 'N/A')
                     : 'N/A';
                 DOM.overallUptime.textContent = uptimeValue;
                 renderStatusIncidents(data.status_incidents || []);
 
                 const searchQuery = DOM.searchInput.value.toLowerCase().trim();
                 if (searchQuery) {
-                    filteredMonitors = allMonitors.filter(m => m.name.toLowerCase().includes(searchQuery));
+                    filteredMonitors = allMonitors.filter(m => String(m.name || '').toLowerCase().includes(searchQuery));
                 }
 
                 renderMonitors(filteredMonitors);

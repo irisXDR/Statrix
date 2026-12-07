@@ -56,6 +56,8 @@ class Settings(BaseSettings):
 
     PG_POOL_MIN_SIZE: int = 2
     PG_POOL_MAX_SIZE: int = 5
+    UPTIME_PROBE_CONCURRENCY: int = 10
+    PUBLIC_INCIDENT_CACHE_TTL_SECONDS: int = 2
 
     DATA_RETENTION_DAYS: int = 7
     DATA_COMPRESSION_HOUR_UTC: int = 2

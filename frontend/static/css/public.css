@@ -11,6 +11,62 @@
     --motion-slow: 380ms;
     --motion-entrance: 480ms;
     --motion-exit: 180ms;
+
+    /* Surfaces — blue-slate panels over the ambient page background */
+    --bg-app: #1e2835;
+    --bg-surface: rgba(30, 40, 53, 0.7);
+    --bg-raised: #253545;
+    --bg-inset: #15202B;
+    --bg-hover: #3d4a5a;
+    --bg-active: #4a5a6a;
+
+    /* Hairline borders */
+    --border: rgba(255, 255, 255, 0.12);
+    --border-strong: rgba(255, 255, 255, 0.2);
+    --border-color: var(--border);
+
+    /* Text */
+    --text-1: #e8edf4;
+    --text-2: #9fadc0;
+    --text-3: #8494a7;
+    --text-muted: var(--text-3);
+    --text-secondary: var(--text-2);
+    --text-main: var(--text-1);
+
+    /* Brand */
+    --primary: #00d4aa;
+    --primary-hover: #00e5ba;
+    --primary-ink: #05302b;
+    --primary-soft: rgba(0, 212, 170, 0.15);
+    --primary-border: rgba(0, 212, 170, 0.3);
+
+    /* Status — color carries meaning */
+    --up: #10b981;
+    --down: #ef4444;
+    --warn: #f59e0b;
+    --info: #3b82f6;
+    --maint: #8b9bb4;
+    --unknown: #5b6b7d;
+    --status-up: var(--up);
+    --status-down: var(--down);
+    --status-warn: var(--warn);
+    --status-warning: var(--warn);
+    --status-error: var(--down);
+
+    /* Elevation — soft, neutral shadows (no glow) */
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
+    --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.28);
+    --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.4);
+    --shadow-xl: 0 24px 72px rgba(0, 0, 0, 0.5);
+
+    --radius-xs: 6px;
+    --radius-sm: 8px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --radius-xl: 18px;
+
+    --font-ui: "Outfit", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
 @keyframes riseIn {
@@ -34,17 +90,17 @@
 }
 
 body {
-    font-family: "Source Serif 4", "Source Serif Pro", "Georgia", "Times New Roman", Times, serif;
+    font-family: var(--font-ui);
     font-size: 14px;
-    background: #1e2835;
+    background-color: var(--bg-app);
     background-image:
         radial-gradient(ellipse at 20% 20%, rgba(0, 212, 170, 0.15) 0%, transparent 40%),
         radial-gradient(ellipse at 80% 20%, rgba(168, 85, 247, 0.12) 0%, transparent 40%),
         radial-gradient(ellipse at 50% 80%, rgba(59, 130, 246, 0.1) 0%, transparent 40%);
     background-size: 200% 200%;
     background-attachment: fixed;
-    animation: flowingBackground 40s ease infinite;
-    color: #e2e8f0;
+    animation: flowingBackground 40s ease-in-out infinite;
+    color: var(--text-1);
     line-height: 1.6;
     min-height: 100vh;
     scroll-behavior: smooth;
@@ -55,12 +111,9 @@ body {
 body::before {
     content: '';
     position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    inset: 0;
     background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
-    opacity: 0.4;
+    opacity: 0.35;
     pointer-events: none;
     z-index: 0;
 }
@@ -78,6 +131,12 @@ body::before {
     100% { background-position: 0% 50%; }
 }
 
+@media (prefers-reduced-motion: reduce) {
+    body {
+        animation: none;
+    }
+}
+
 @supports (-webkit-touch-callout: none) {
     body {
         background-attachment: scroll;
@@ -85,7 +144,7 @@ body::before {
 }
 
 .container {
-    max-width: 1000px;
+    max-width: 1040px;
     margin: 0 auto;
     padding: 24px;
     width: 100%;
@@ -95,44 +154,36 @@ body::before {
 
 .logo-header {
     text-align: left;
-    padding: 12px 0 20px;
+    padding: 16px 0 24px;
 }
 
 .logo-header a {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
 }
 
 .logo-header img {
-    width: 92px;
-    height: 92px;
+    width: 56px;
+    height: 56px;
     object-fit: cover;
-    border-radius: 50%;
-    border: 3px solid transparent;
-    background: linear-gradient(#1a1a2e, #1a1a2e) padding-box,
-                linear-gradient(135deg, #00d4aa, #a855f7, #ec4899) border-box;
-    box-shadow:
-        0 8px 24px rgba(0, 0, 0, 0.4),
-        0 0 0 1px rgba(255, 255, 255, 0.1),
-        0 0 40px rgba(0, 212, 170, 0.4),
-        inset 0 0 20px rgba(0, 212, 170, 0.2);
+    border-radius: 14px;
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-sm);
     transition:
         transform var(--motion-medium) var(--ease-out-expo),
+        border-color var(--motion-medium) var(--ease-out-quart),
         box-shadow var(--motion-medium) var(--ease-out-quint);
 }
 
 .logo-header img:hover {
-    transform: scale(1.08);
-    box-shadow:
-        0 12px 36px rgba(0, 0, 0, 0.5),
-        0 0 0 2px rgba(255, 255, 255, 0.12),
-        0 0 50px rgba(0, 212, 170, 0.5),
-        0 0 80px rgba(168, 85, 247, 0.25),
-        inset 0 0 25px rgba(0, 212, 170, 0.25);
+    transform: translateY(-2px);
+    border-color: var(--primary-border);
+    box-shadow: var(--shadow-md);
 }
 
 ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 10px;
+    height: 10px;
 }
 
 ::-webkit-scrollbar-track {
@@ -140,25 +191,30 @@ body::before {
 }
 
 ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.15);
-    border-radius: 4px;
+    background: rgba(148, 163, 184, 0.22);
+    border-radius: 6px;
     border: 2px solid transparent;
     background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.25);
+    background: rgba(148, 163, 184, 0.34);
     background-clip: padding-box;
+}
+
+::selection {
+    background: rgba(47, 214, 192, 0.28);
+    color: var(--text-1);
+}
+
+::-moz-selection {
+    background: rgba(47, 214, 192, 0.28);
+    color: var(--text-1);
 }
 
 @media (max-width: 768px) {
     .container {
         padding: 16px;
-    }
-
-    .logo-header img {
-        width: 72px;
-        height: 72px;
     }
 }
 
@@ -168,27 +224,21 @@ body::before {
     }
 
     .logo-header img {
-        width: 64px;
-        height: 64px;
-    }
-}
-
-@media (max-width: 360px) {
-    .logo-header img {
-        width: 56px;
-        height: 56px;
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
     }
 }
 
 .hidden {
-    display: none;
+    display: none !important;
 }
 
 .btn-primary {
-    background: linear-gradient(135deg, #00d4aa 0%, #00b894 100%);
-    color: #fff;
+    background: var(--primary);
+    color: var(--primary-ink);
     border: none;
-    box-shadow: 0 2px 12px rgba(0, 212, 170, 0.3);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), var(--shadow-sm);
     font-weight: 600;
     cursor: pointer;
     transition:
@@ -199,13 +249,28 @@ body::before {
 }
 
 .btn-primary:hover {
-    background: linear-gradient(135deg, #00e5ba 0%, #00c9a4 100%);
+    background: var(--primary-hover);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), var(--shadow-md);
     transform: translateY(-1px);
-    box-shadow: 0 4px 20px rgba(0, 212, 170, 0.4);
 }
 
 .btn-primary:active {
     transform: translateY(0) scale(0.98);
+    box-shadow: var(--shadow-sm);
+}
+
+.btn-primary:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+a {
+    color: var(--primary);
+}
+
+:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -220,8 +285,27 @@ body::before {
         transition-duration: 0.01ms !important;
         scroll-behavior: auto !important;
     }
+}
 
-    body {
-        animation: none !important;
-    }
+
+/* Accessibility and measurement readability */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+    outline: 2px solid var(--primary, #2fd6c0);
+    outline-offset: 2px;
+}
+
+.uptime-value,
+.uptime-percent,
+.stat-value,
+.report-value,
+.pagination-input,
+.date-display .number,
+.response-time-value,
+.metric-value {
+    font-variant-numeric: tabular-nums;
 }

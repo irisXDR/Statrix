@@ -6,6 +6,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Manage uptime monitors, incidents, reports, and system resources in Statrix.">
+    <meta name="color-scheme" content="dark">
     <title>Dashboard - Statrix</title>
     <link rel="icon" type="image/png" href="/static/images/favicon.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/static/images/logo.png">
@@ -14,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://cdnjs.cloudflare.com">
     <link rel="preconnect" href="https://cdn.jsdelivr.net">
-    <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="/static/css/style.css">
     <link rel="stylesheet" href="/static/css/table-columns.css">
@@ -24,10 +26,46 @@
     <link rel="stylesheet" href="/static/css/mobile-dashboard.css">
     <link rel="stylesheet" href="/static/css/statrix-style.css">
     <link rel="stylesheet" href="/static/css/delight.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
 </head>
 
-<body class="dashboard-body">
+<body class="dashboard-body dashboard-booting">
+    <div class="dashboard-boot" id="dashboard-boot" role="status" aria-live="polite" aria-busy="true">
+        <div class="dashboard-boot-panel">
+            <div class="dashboard-boot-brand">
+                <img src="/static/images/logo.png" alt="" width="42" height="42">
+                <div>
+                    <span class="dashboard-boot-kicker">Statrix</span>
+                    <h1 id="dashboard-boot-title">Loading your dashboard</h1>
+                </div>
+            </div>
+            <div class="dashboard-boot-progress-head">
+                <span id="dashboard-boot-stage">Connecting to Statrix…</span>
+                <span id="dashboard-boot-percent">0%</span>
+            </div>
+            <div class="dashboard-boot-progress" id="dashboard-boot-progress" role="progressbar" aria-label="Dashboard loading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div class="dashboard-boot-progress-fill" id="dashboard-boot-progress-fill"></div>
+            </div>
+            <div class="dashboard-boot-skeleton" aria-hidden="true">
+                <div class="dashboard-boot-skeleton-stats">
+                    <div class="dashboard-boot-skeleton-card"><span></span><div><b></b><i></i></div></div>
+                    <div class="dashboard-boot-skeleton-card"><span></span><div><b></b><i></i></div></div>
+                    <div class="dashboard-boot-skeleton-card"><span></span><div><b></b><i></i></div></div>
+                </div>
+                <div class="dashboard-boot-skeleton-panel">
+                    <div class="dashboard-boot-skeleton-line wide"></div>
+                    <div class="dashboard-boot-skeleton-grid">
+                        <div class="dashboard-boot-skeleton-line"></div>
+                        <div class="dashboard-boot-skeleton-line"></div>
+                        <div class="dashboard-boot-skeleton-line"></div>
+                        <div class="dashboard-boot-skeleton-line"></div>
+                    </div>
+                </div>
+            </div>
+            <p class="dashboard-boot-error" id="dashboard-boot-error" hidden>We could not load the dashboard. Check your connection and try again.</p>
+            <button type="button" class="btn btn-secondary dashboard-boot-retry" id="dashboard-boot-retry" onclick="window.location.reload()" hidden>Retry</button>
+        </div>
+    </div>
     <div class="dashboard-container">
 
         <aside class="sidebar" id="sidebar">
@@ -67,11 +105,11 @@
             </nav>
 
             <div class="sidebar-footer">
-                <a href="/" class="nav-item" target="_blank" rel="noopener noreferrer">
+                <a href="/" class="nav-item" target="_blank" rel="noopener noreferrer" aria-label="View public status page">
                     <span class="nav-icon"><i class="fas fa-external-link-alt"></i></span>
                     <span class="nav-text">View Status Page</span>
                 </a>
-                <button type="button" class="btn-logout" id="logout-button">
+                <button type="button" class="btn-logout" id="logout-button" aria-label="Sign out">
                     <i class="fas fa-sign-out-alt"></i>
                     <span class="nav-text">Sign Out</span>
                 </button>
@@ -87,21 +125,21 @@
                     <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" title="Toggle menu" aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">
                         <i class="fas fa-bars"></i>
                     </button>
-                    <a href="#overview" class="top-bar-logo" data-tab="overview">
+                    <a href="#overview" class="top-bar-logo" data-tab="overview" aria-label="Dashboard overview">
                         <img src="/static/images/logo.png" alt="Statrix">
                         <span class="top-bar-brand">Statrix</span>
                     </a>
                 </div>
                 <div class="top-bar-right">
                     <div class="user-dropdown" id="user-dropdown">
-                        <button type="button" class="user-dropdown-btn" id="user-dropdown-btn">
+                        <button type="button" class="user-dropdown-btn" id="user-dropdown-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="user-dropdown-menu" aria-label="Account menu">
                             <div class="user-avatar" id="user-avatar">
                                 <span id="user-initial">-</span>
                             </div>
                             <span class="user-name" id="user-name-display">--</span>
                         </button>
-                        <div class="user-dropdown-menu" id="user-dropdown-menu">
-                            <button type="button" class="dropdown-item logout-item" id="logout-btn-dropdown">
+                        <div class="user-dropdown-menu" id="user-dropdown-menu" role="menu">
+                            <button type="button" class="dropdown-item logout-item" id="logout-btn-dropdown" role="menuitem" aria-label="Sign out">
                                 <i class="fas fa-sign-out-alt"></i> Sign Out
                             </button>
                         </div>
@@ -118,7 +156,7 @@
                         <a href="#uptime-monitors" class="stat-card stat-website">
                             <div class="stat-icon"><i class="fas fa-globe"></i></div>
                             <div class="stat-content">
-                                <div class="stat-value" id="statrix-website-total">0</div>
+                                <div class="stat-value" id="statrix-website-total">--</div>
                                 <div class="stat-label">Total Monitors</div>
                                 <div class="stat-type">Website</div>
                             </div>
@@ -127,7 +165,7 @@
                         <a href="#uptime-monitors" class="stat-card stat-heartbeat-cron">
                             <div class="stat-icon"><i class="fas fa-heartbeat"></i></div>
                             <div class="stat-content">
-                                <div class="stat-value" id="statrix-heartbeat-total">0</div>
+                                <div class="stat-value" id="statrix-heartbeat-total">--</div>
                                 <div class="stat-label">Total Monitors</div>
                                 <div class="stat-type">Heartbeat (Cronjob)</div>
                             </div>
@@ -136,7 +174,7 @@
                         <a href="#uptime-monitors" class="stat-card stat-heartbeat-agent">
                             <div class="stat-icon"><i class="fas fa-server"></i></div>
                             <div class="stat-content">
-                                <div class="stat-value" id="statrix-server-total">0</div>
+                                <div class="stat-value" id="statrix-server-total">--</div>
                                 <div class="stat-label">Total Monitors</div>
                                 <div class="stat-type">Heartbeat (Server Agent)</div>
                             </div>
@@ -168,7 +206,7 @@
                                         </div>
                                         <div class="account-overview-item">
                                             <span class="account-overview-label">Overall Uptime</span>
-                                            <span class="account-overview-value" id="account-uptime">--%</span>
+                                            <span class="account-overview-value" id="account-uptime">--</span>
                                         </div>
                                     </div>
                                 </div>
@@ -202,10 +240,10 @@
                             <button type="button" class="btn btn-secondary" onclick="loadAllData()">
                                 <i class="fas fa-sync-alt"></i> Refresh
                             </button>
-                            <button type="button" class="btn btn-secondary dropdown-toggle" id="uptime-sort-btn" onclick="event.stopPropagation(); toggleSortMenu('uptime')">
+                            <button type="button" class="btn btn-secondary dropdown-toggle" id="uptime-sort-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="uptime-sort-menu" onclick="event.stopPropagation(); toggleSortMenu('uptime')">
                                 <i class="fas fa-sort"></i> Sort <i class="fas fa-chevron-down dropdown-caret"></i>
                             </button>
-                            <button type="button" class="btn btn-secondary dropdown-toggle" id="uptime-filter-btn" onclick="event.stopPropagation(); toggleFilterMenu('uptime')">
+                            <button type="button" class="btn btn-secondary dropdown-toggle" id="uptime-filter-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="uptime-filter-menu" onclick="event.stopPropagation(); toggleFilterMenu('uptime')">
                                 <i class="fas fa-filter"></i> Filter <i class="fas fa-chevron-down dropdown-caret"></i>
                             </button>
                         </div>
@@ -229,23 +267,23 @@
                     <div class="ht-toolbar">
                         <div class="ht-toolbar-left">
                             <div class="search-box">
-                                <input type="text" id="uptime-search" placeholder="Search..." onkeyup="filterMonitors('uptime')">
+                                <input type="text" id="uptime-search" placeholder="Search monitors" aria-label="Search monitors" onkeyup="state.pagination.uptime.page=1; filterMonitors('uptime')">
                             </div>
                             <button type="button" class="ht-toolbar-icon-btn" onclick="clearSearch('uptime')" title="Clear" aria-label="Clear search"><i class="fas fa-times"></i></button>
                         </div>
                         <div class="ht-toolbar-right">
                             <div class="ht-toolbar-page-controls">
                                 <span class="ht-toolbar-label">Page</span>
-                                <button type="button" class="pagination-btn" onclick="paginationAction('uptime', 'prev')" title="Previous page"><i class="fas fa-angle-left"></i></button>
-                                <input type="number" class="pagination-input" id="uptime-page-input-top" value="1" min="1" onchange="goToPage('uptime', this.value)" title="Page number">
-                                <button type="button" class="pagination-btn" onclick="paginationAction('uptime', 'next')" title="Next page"><i class="fas fa-angle-right"></i></button>
+                                <button type="button" class="pagination-btn" onclick="paginationAction('uptime', 'prev')" title="Previous page" aria-label="Previous page"><i class="fas fa-angle-left"></i></button>
+                                <input type="number" class="pagination-input" id="uptime-page-input-top" value="1" min="1" onchange="goToPage('uptime', this.value)" title="Page number" aria-label="Page number">
+                                <button type="button" class="pagination-btn" onclick="paginationAction('uptime', 'next')" title="Next page" aria-label="Next page"><i class="fas fa-angle-right"></i></button>
                                 <span class="ht-toolbar-label">of <span id="uptime-total-pages-top">1</span></span>
                             </div>
                             <div class="ht-toolbar-meta">
                                 <span class="ht-toolbar-label">View</span>
-                                <select class="pagination-select" onchange="changePerPage('uptime', this.value)" title="Monitors per page">
-                                    <option value="10" selected>10</option>
-                                    <option value="20">20</option>
+                                <select class="pagination-select" name="uptime-per-page" aria-label="Monitors per page" onchange="changePerPage('uptime', this.value)" title="Monitors per page">
+                                    <option value="10">10</option>
+                                    <option value="20" selected>20</option>
                                     <option value="30">30</option>
                                     <option value="50">50</option>
                                     <option value="100">100</option>
@@ -258,7 +296,7 @@
                         </div>
                     </div>
 
-                    <div class="dropdown-menu dropdown-menu-end hidden" id="uptime-filter-menu">
+                    <div class="dropdown-menu dropdown-menu-end hidden" id="uptime-filter-menu" role="menu" aria-label="Monitor filters">
                         <div class="dropdown-header">Filter By Status</div>
                         <label class="dropdown-item">
                             <input type="checkbox" name="filter-status" value="up" checked onchange="applyFilters('uptime')">
@@ -287,10 +325,10 @@
                             <span>Heartbeat (Server Agent)</span>
                         </label>
                         <div class="dropdown-divider"></div>
-                        <button type="button" class="dropdown-item" onclick="resetFilters('uptime')">Reset Filters</button>
+                        <button type="button" class="dropdown-item" onclick="resetFilters('uptime')" aria-label="Reset filters">Reset Filters</button>
                     </div>
 
-                    <div class="dropdown-menu dropdown-menu-end hidden" id="uptime-sort-menu">
+                    <div class="dropdown-menu dropdown-menu-end hidden" id="uptime-sort-menu" role="menu" aria-label="Monitor sorting">
                         <div class="dropdown-header">Sort By</div>
                         <label class="dropdown-item">
                             <input type="radio" name="sort-by" value="name" checked onchange="applySort('uptime')">
@@ -333,24 +371,24 @@
                         <div class="statrix-pagination">
                             <div class="pagination-left">
                                 <span class="pagination-label">Page</span>
-                                <button type="button" class="pagination-btn" onclick="paginationAction('uptime', 'first')" title="First page">
+                                <button type="button" class="pagination-btn" onclick="paginationAction('uptime', 'first')" title="First page" aria-label="First page">
                                     <i class="fas fa-angle-double-left"></i>
                                 </button>
-                                <button type="button" class="pagination-btn" onclick="paginationAction('uptime', 'prev')" title="Previous page">
+                                <button type="button" class="pagination-btn" onclick="paginationAction('uptime', 'prev')" title="Previous page" aria-label="Previous page">
                                     <i class="fas fa-angle-left"></i>
                                 </button>
-                                <input type="number" class="pagination-input" id="uptime-page-input" value="1" min="1" onchange="goToPage('uptime', this.value)" title="Page number">
-                                <button type="button" class="pagination-btn" onclick="paginationAction('uptime', 'next')" title="Next page">
+                                <input type="number" class="pagination-input" id="uptime-page-input" value="1" min="1" onchange="goToPage('uptime', this.value)" title="Page number" aria-label="Page number">
+                                <button type="button" class="pagination-btn" onclick="paginationAction('uptime', 'next')" title="Next page" aria-label="Next page">
                                     <i class="fas fa-angle-right"></i>
                                 </button>
-                                <button type="button" class="pagination-btn" onclick="paginationAction('uptime', 'last')" title="Last page">
+                                <button type="button" class="pagination-btn" onclick="paginationAction('uptime', 'last')" title="Last page" aria-label="Last page">
                                     <i class="fas fa-angle-double-right"></i>
                                 </button>
                                 <span class="pagination-info">of <span id="uptime-total-pages">1</span></span>
                             </div>
                             <div class="pagination-right">
                                 <span class="pagination-label">View</span>
-                                <select class="pagination-select" onchange="changePerPage('uptime', this.value)" title="Monitors per page">
+                                <select class="pagination-select" name="uptime-per-page" aria-label="Monitors per page" onchange="changePerPage('uptime', this.value)" title="Monitors per page">
                                     <option value="10">10</option>
                                     <option value="20" selected>20</option>
                                     <option value="30">30</option>
@@ -395,7 +433,7 @@
                         </div>
                         <div class="tab-actions">
                             <div class="date-range-selector">
-                                <select id="report-period" onchange="loadReportData()" title="Report period">
+                                <select id="report-period" onchange="loadReportData()" title="Report period" aria-label="Report period">
                                     <option value="7">Last 7 days</option>
                                     <option value="30" selected>Last 30 days</option>
                                     <option value="90">Last 90 days</option>
@@ -449,7 +487,7 @@
                         <div class="chart-container-large" id="uptime-chart-card">
                             <div class="chart-header">
                                 <h3><i class="fas fa-chart-line"></i> Uptime Percentage</h3>
-                                <select id="uptime-chart-type" onchange="updateUptimeChart()" title="Chart type">
+                                <select id="uptime-chart-type" onchange="updateUptimeChart()" title="Chart type" aria-label="Uptime chart aggregation">
                                     <option value="daily">Daily</option>
                                     <option value="weekly">Weekly</option>
                                     <option value="monthly">Monthly</option>
@@ -715,9 +753,9 @@
         </main>
     </div>
 
-    <div class="modal-overlay" id="modal-overlay">
+    <div class="modal-overlay" id="modal-overlay" role="dialog" aria-modal="true" aria-hidden="true">
         <div class="modal" id="modal-container">
-            <button type="button" class="modal-close" style="right: 0.75rem !important; left: auto !important; position: absolute !important;" onclick="hideModal()" title="Close" aria-label="Close">×</button>
+            <button type="button" class="modal-close" onclick="hideModal()" title="Close" aria-label="Close">×</button>
             <div id="modal-content"></div>
         </div>
     </div>

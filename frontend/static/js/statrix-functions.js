@@ -26,14 +26,15 @@ function paginationAction(type, action) {
 }
 
 function goToPage(type, page) {
-    page = parseInt(page);
+    page = parseInt(page, 10);
+    if (!Number.isFinite(page)) page = 1;
     const totalPages = state.pagination[type]?.totalPages || 1;
 
     if (page < 1) page = 1;
     if (page > totalPages) page = totalPages;
 
     state.pagination[type].page = page;
-    loadAllData();
+    refreshCurrentView();
 }
 
 document.addEventListener('click', (e) => {

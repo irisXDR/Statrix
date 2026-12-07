@@ -6,6 +6,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Detailed public uptime, response time, and server telemetry report for a Statrix monitor.">
+    <meta name="color-scheme" content="dark">
     <title>Monitor Details - Statrix</title>
     <link rel="icon" type="image/png" href="/static/images/favicon.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/static/images/logo.png">
@@ -15,18 +17,24 @@
     <link rel="preconnect" href="https://cdnjs.cloudflare.com">
     <link rel="preconnect" href="https://cdn.jsdelivr.net">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/public.css">
     <link rel="stylesheet" href="/static/css/report-page.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
 </head>
 
 <body>
 
     <div id="loading-overlay" class="loading-overlay">
         <div class="loading-content">
-            <i class="fas fa-spinner"></i>
-            <span>Loading monitor details...</span>
+            <div class="loading-title">Loading monitor details...</div>
+            <div class="loading-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Monitor details loading progress">
+                <div class="loading-progress-fill" id="loading-progress-fill"></div>
+            </div>
+            <div class="loading-meta">
+                <span id="loading-stage">Preparing requests…</span>
+                <span id="loading-percent">0%</span>
+            </div>
         </div>
     </div>
 
@@ -42,10 +50,10 @@
         <div class="title-header">
 
             <div class="title-header-left">
-                <a href="javascript:window.history.back();" class="back-link" title="Back">
+                <a href="/" class="back-link" title="Back to status page" data-back-link>
                     <i class="fas fa-chevron-left"></i>
                 </a>
-                <a href="javascript:window.history.back();" class="page-title" id="monitor-title">
+                <a href="/" class="page-title" id="monitor-title" data-back-link>
                     <i class="fas fa-spinner fa-spin" id="title-spinner"></i>Loading... (Recent History)
                 </a>
             </div>
@@ -70,7 +78,7 @@
                 </div>
                 <div class="info">
                     <div class="value" id="status-value">Online</div>
-                    <div class="label" id="status-duration">Since --</div>
+                    <div class="label" id="status-duration">--</div>
                 </div>
             </div>
             <div class="status-card">
@@ -107,7 +115,7 @@
                 <h3><i class="fas fa-info-circle"></i> Monitor Details</h3>
                 <div class="timezone-notice">
                     <i class="fas fa-info-circle"></i>
-                    Time is shown in <strong id="timezone-display">UTC+00:00</strong>, which is <span id="timezone-diff">-- hours behind yours.</span>
+                    Time is shown in <strong id="timezone-display">UTC+00:00</strong>, which is <span id="timezone-diff">the same as your local time.</span>
                 </div>
             </div>
 
@@ -130,23 +138,23 @@
                 <table class="details-table">
                     <tr>
                         <td>Last 24 hours uptime:</td>
-                        <td><span class="uptime-value" id="uptime-24h">--%</span> <span class="uptime-secondary" id="uptime-24h-secondary">(--%)</span></td>
+                        <td><span class="uptime-value" id="uptime-24h">--%</span> <span class="uptime-secondary" id="uptime-24h-secondary"></span></td>
                     </tr>
                     <tr>
                         <td>Last 7 days uptime:</td>
-                        <td><span class="uptime-value" id="uptime-7d">--%</span> <span class="uptime-secondary" id="uptime-7d-secondary">(--%)</span></td>
+                        <td><span class="uptime-value" id="uptime-7d">--%</span> <span class="uptime-secondary" id="uptime-7d-secondary"></span></td>
                     </tr>
                     <tr>
                         <td>Last 30 days uptime:</td>
-                        <td><span class="uptime-value" id="uptime-30d">--%</span> <span class="uptime-secondary" id="uptime-30d-secondary">(--%)</span></td>
+                        <td><span class="uptime-value" id="uptime-30d">--%</span> <span class="uptime-secondary" id="uptime-30d-secondary"></span></td>
                     </tr>
                     <tr>
                         <td><span id="current-year">2026</span> uptime:</td>
-                        <td><span class="uptime-value" id="uptime-year">--%</span> <span class="uptime-secondary" id="uptime-year-secondary">(--%)</span></td>
+                        <td><span class="uptime-value" id="uptime-year">--%</span> <span class="uptime-secondary" id="uptime-year-secondary"></span></td>
                     </tr>
                     <tr>
                         <td>Total uptime:</td>
-                        <td><span class="uptime-value" id="uptime-total">--%</span> <span class="uptime-secondary" id="uptime-total-secondary">(--%)</span></td>
+                        <td><span class="uptime-value" id="uptime-total">--%</span> <span class="uptime-secondary" id="uptime-total-secondary"></span></td>
                     </tr>
                 </table>
             </div>
@@ -444,7 +452,6 @@
             } else {
                 titleElement.textContent = `${monitorData.name} (${selectedMonthRange.label})`;
             }
-            titleElement.href = 'javascript:window.history.back();';
         }
 
         function applyMonitorDetails(data, { forceRecentTitle = false, showContent = false } = {}) {
@@ -475,7 +482,7 @@
 
             const uptime = monitorData.uptime_percentage;
             if (uptime !== undefined && uptime !== null) {
-                document.getElementById('overall-uptime').textContent = uptime.toFixed(4) + '%';
+                document.getElementById('overall-uptime').textContent = (formatUptimePercent(uptime) || 'N/A');
             } else {
                 document.getElementById('overall-uptime').textContent = 'N/A';
             }
@@ -523,10 +530,10 @@
             document.getElementById('monitored-since').textContent = formatDate(monitoredSince);
             if (isCronjobMonitor) {
                 if (checkPolicyLabelEl) checkPolicyLabelEl.textContent = 'Ping policy:';
-                if (checkPolicyValueEl) checkPolicyValueEl.textContent = '1min';
+                if (checkPolicyValueEl) checkPolicyValueEl.textContent = '1 min';
             } else {
                 if (checkPolicyLabelEl) checkPolicyLabelEl.textContent = 'Timeout limit:';
-                if (checkPolicyValueEl) checkPolicyValueEl.textContent = (monitorData.timeout || 5) + 'min';
+                if (checkPolicyValueEl) checkPolicyValueEl.textContent = `${monitorData.timeout || 5} min`;
             }
             updateRelativeTimes();
 
@@ -675,14 +682,14 @@
 
             let diffText;
             if (userOffsetHours === 0) {
-                diffText = 'same as yours.';
+                diffText = 'the same as your local time.';
             } else {
                 const absDiff = Math.abs(userOffsetHours);
                 const hourStr = absDiff === 1 ? '1 hour' : `${absDiff} hours`;
                 if (userOffsetHours > 0) {
-                    diffText = `${hourStr} behind yours.`;
+                    diffText = `${hourStr} behind your local time.`;
                 } else {
-                    diffText = `${hourStr} ahead of yours.`;
+                    diffText = `${hourStr} ahead of your local time.`;
                 }
             }
             document.getElementById('timezone-diff').textContent = diffText;
@@ -692,6 +699,15 @@
 
         function setupCalendarButton() {
         }
+
+        document.querySelectorAll('[data-back-link]').forEach((link) => {
+            link.addEventListener('click', (event) => {
+                if (window.history.length > 1) {
+                    event.preventDefault();
+                    window.history.back();
+                }
+            });
+        });
 
         function getChartByMetric(metric) {
             switch (metric) {
@@ -740,18 +756,59 @@
             });
         }
 
+        function setLoadingProgress(percent, stage) {
+            const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+            const fill = document.getElementById('loading-progress-fill');
+            const percentEl = document.getElementById('loading-percent');
+            const stageEl = document.getElementById('loading-stage');
+            const progress = document.querySelector('.loading-progress');
+            if (fill) fill.style.width = `${clamped}%`;
+            if (percentEl) percentEl.textContent = `${clamped}%`;
+            if (stageEl && stage) stageEl.textContent = stage;
+            if (progress) progress.setAttribute('aria-valuenow', String(clamped));
+        }
+
+        function createLoadingProgressTracker(totalSteps) {
+            let completed = 0;
+            const startPercent = 8;
+            const endPercent = 88;
+            return function trackLoadingStep(promise, doneLabel) {
+                return Promise.resolve(promise).then((result) => {
+                    completed += 1;
+                    const percent = startPercent + ((endPercent - startPercent) * completed / totalSteps);
+                    setLoadingProgress(percent, doneLabel);
+                    return result;
+                });
+            };
+        }
+
         async function loadMonitorDetails() {
             try {
+                setLoadingProgress(4, 'Preparing requests…');
+                const serverAgent = isServerAgentContext();
+                const trackLoadingStep = createLoadingProgressTracker(serverAgent ? 3 : 2);
+                setLoadingProgress(8, serverAgent ? 'Fetching details, uptime, and telemetry…' : 'Fetching details and uptime…');
                 const parallelTasks = [
-                    fetchMonitorDetails(),
-                    loadMonthlyArchives()
+                    trackLoadingStep(
+                        fetchMonitorDetails(),
+                        'Monitor details received'
+                    ),
+                    trackLoadingStep(
+                        loadMonthlyArchives(),
+                        'Monthly uptime ready'
+                    )
                 ];
-                if (isServerAgentContext()) {
-                    parallelTasks.push(loadServerHistoryHours(currentTimeRange));
+                if (serverAgent) {
+                    parallelTasks.push(trackLoadingStep(
+                        loadServerHistoryHours(currentTimeRange),
+                        'Server telemetry ready'
+                    ));
                 }
 
                 const results = await Promise.all(parallelTasks);
+                setLoadingProgress(94, 'Rendering report…');
                 applyMonitorDetails(results[0], { forceRecentTitle: true, showContent: true });
+                setLoadingProgress(100, 'Report ready');
 
             } catch (e) {
                 handleMonitorLoadError(e, { showOverlay: true });
@@ -771,7 +828,7 @@
                 if (value === null || value === undefined) {
                     return 'N/A';
                 }
-                return value.toFixed(4) + '%';
+                return formatUptimePercent(value) || 'N/A';
             };
 
             const v24h = pick('24h');
@@ -781,19 +838,19 @@
             const vTotal = pick('total');
 
             document.getElementById('uptime-24h').textContent = formatUptime(v24h);
-            document.getElementById('uptime-24h-secondary').textContent = v24h !== null ? `(${v24h.toFixed(4)}%)` : '';
+            document.getElementById('uptime-24h-secondary').textContent = '';
 
             document.getElementById('uptime-7d').textContent = formatUptime(v7d);
-            document.getElementById('uptime-7d-secondary').textContent = v7d !== null ? `(${v7d.toFixed(4)}%)` : '';
+            document.getElementById('uptime-7d-secondary').textContent = '';
 
             document.getElementById('uptime-30d').textContent = formatUptime(v30d);
-            document.getElementById('uptime-30d-secondary').textContent = v30d !== null ? `(${v30d.toFixed(4)}%)` : '';
+            document.getElementById('uptime-30d-secondary').textContent = '';
 
             document.getElementById('uptime-year').textContent = formatUptime(vYear);
-            document.getElementById('uptime-year-secondary').textContent = vYear !== null ? `(${vYear.toFixed(4)}%)` : '';
+            document.getElementById('uptime-year-secondary').textContent = '';
 
             document.getElementById('uptime-total').textContent = formatUptime(vTotal);
-            document.getElementById('uptime-total-secondary').textContent = vTotal !== null ? `(${vTotal.toFixed(4)}%)` : '';
+            document.getElementById('uptime-total-secondary').textContent = '';
         }
 
         function updateRecentUptime(history) {
@@ -808,7 +865,6 @@
                 date.setDate(todayLocal.getDate() - (6 - i));
 
                 const day = date.getDate();
-                const suffix = getDaySuffix(day);
                 const month = date.toLocaleString('en-US', { month: 'short' });
 
                 const entry = (i < entries.length ? entries[i] : 'not_created') ?? 'not_created';
@@ -818,7 +874,7 @@
                 const downtimeMinutes = (typeof entry === 'object' && entry !== null && entry.downtime_minutes != null)
                     ? Number(entry.downtime_minutes)
                     : null;
-                const dayLabel = `${day}${suffix} ${month}`;
+                const dayLabel = `${day} ${month}`;
                 let statusClass = '';
                 let icon = 'arrow-up';
                 let tooltip = '';
@@ -863,7 +919,7 @@
 
                 html += `
                     <div class="uptime-day">
-                        <div class="date">${day}${suffix} ${month}</div>
+                        <div class="date">${day} ${month}</div>
                         <div class="status ${statusClass}" title="${tooltip}">
                             <i class="fas fa-${icon}"></i>
                         </div>
@@ -911,7 +967,7 @@
 
                     const option = document.createElement('option');
                     option.value = monthKey;
-                    option.textContent = `${label} (${uptime.toFixed(4)}%)`;
+                    option.textContent = `${label} (${formatUptimePercent(uptime) || 'N/A'})`;
                     select.appendChild(option);
                 }
             } catch (e) {
@@ -954,7 +1010,6 @@
                 setActiveTimeRange(currentTimeRange);
                 const titleElement = document.getElementById('monitor-title');
                 titleElement.textContent = `${monitorData.name} (Recent History)`;
-                titleElement.href = 'javascript:window.history.back();';
 
                 if (isServerAgentContext()) {
                     await loadServerHistoryHours(currentTimeRange);
@@ -973,7 +1028,6 @@
             const monthName = new Date(Date.UTC(year, month - 1, 1)).toLocaleString('en-US', { month: 'short' });
             const titleElement = document.getElementById('monitor-title');
             titleElement.textContent = `${monitorData.name} (${monthName} ${year})`;
-            titleElement.href = 'javascript:window.history.back();';
 
             const start = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
             const end = new Date(Date.UTC(year, month, 1, 0, 0, 0));
@@ -1009,7 +1063,55 @@
             }
         }
 
+        let latestServerHistory = null;
+        let chartLibraryWait = null;
+
+        function showChartsUnavailable() {
+            document.querySelectorAll('.graph-container').forEach(container => {
+                if (container.querySelector('.chart-unavailable')) return;
+                container.insertAdjacentHTML('beforeend', '<div class="chart-unavailable">Charts could not be loaded. Check your connection and refresh the page.</div>');
+            });
+        }
+
+        function hideChartsUnavailable() {
+            document.querySelectorAll('.chart-unavailable').forEach(el => el.remove());
+        }
+
+        function waitForChartLibrary(timeoutMs = 5000) {
+            if (typeof Chart !== 'undefined') return Promise.resolve(true);
+            if (chartLibraryWait) return chartLibraryWait;
+
+            chartLibraryWait = new Promise((resolve) => {
+                const started = Date.now();
+                const timer = window.setInterval(() => {
+                    if (typeof Chart !== 'undefined') {
+                        window.clearInterval(timer);
+                        resolve(true);
+                    } else if (Date.now() - started >= timeoutMs) {
+                        window.clearInterval(timer);
+                        resolve(false);
+                    }
+                }, 100);
+            }).finally(() => {
+                chartLibraryWait = null;
+            });
+            return chartLibraryWait;
+        }
+
         function renderAllServerCharts(history) {
+            latestServerHistory = history;
+            if (typeof Chart === 'undefined') {
+                updateAllStats(history);
+                waitForChartLibrary().then((available) => {
+                    if (available && latestServerHistory) {
+                        renderAllServerCharts(latestServerHistory);
+                    } else {
+                        showChartsUnavailable();
+                    }
+                });
+                return;
+            }
+            hideChartsUnavailable();
             renderCpuChart(history);
             renderRamChart(history);
             renderNetworkChart(history);
@@ -1059,6 +1161,14 @@
             }
         }
 
+        function formatNetworkMbps(mbps) {
+            const value = Math.max(0, Number(mbps) || 0);
+            if (value === 0) return '0 kbps';
+            if (value < 1) return `${Math.round(value * 1000)} kbps`;
+            if (value < 1000) return `${value.toFixed(value >= 100 ? 1 : 2)} Mbps`;
+            return `${(value / 1000).toFixed(2)} Gbps`;
+        }
+
         const chartConfig = {
             responsive: true,
             maintainAspectRatio: false,
@@ -1101,10 +1211,7 @@
                             const unit = ctx.dataset?.metaUnit;
                             if (unit === 'percent') return `${label}: ${Number(v).toFixed(2)}%`;
                             if (unit === 'mbps') {
-                                const mbps = Math.max(0, Number(v) || 0);
-                                if (mbps < 1) return `${label}: ${Math.round(mbps * 1000)}kbps`;
-                                if (mbps < 1000) return `${label}: ${mbps.toFixed(2)}Mbps`;
-                                return `${label}: ${(mbps / 1000).toFixed(2)}Gbps`;
+                                return `${label}: ${formatNetworkMbps(v)}`;
                             }
                             return `${label}: ${v}`;
                         }
@@ -1308,7 +1415,19 @@
                         }
                     ]
                 },
-                options: chartConfig
+                options: {
+                    ...chartConfig,
+                    scales: {
+                        ...chartConfig.scales,
+                        y: {
+                            ...chartConfig.scales.y,
+                            ticks: {
+                                ...chartConfig.scales.y.ticks,
+                                callback: (value) => formatNetworkMbps(value)
+                            }
+                        }
+                    }
+                }
             });
         }
 
@@ -1367,11 +1486,11 @@
             const formatBitsPerSec = (bitsPerSec) => {
                 const v = Math.max(0, bitsPerSec || 0);
                 const kbps = v / 1000;
-                if (kbps < 1000) return `${Math.round(kbps)}kbps`;
+                if (kbps < 1000) return `${Math.round(kbps)} kbps`;
                 const mbps = kbps / 1000;
-                if (mbps < 1000) return `${mbps.toFixed(2)}Mbps`;
+                if (mbps < 1000) return `${mbps.toFixed(2)} Mbps`;
                 const gbps = mbps / 1000;
-                return `${gbps.toFixed(2)}Gbps`;
+                return `${gbps.toFixed(2)} Gbps`;
             };
 
             const formatBytes = (bytes) => {

@@ -39,6 +39,89 @@ const MONITOR_SOURCE = Object.freeze({
 const DASHBOARD_POLL_MS = 60000;
 const CHECK_AGE_REFRESH_MS = 1000;
 const INCIDENT_RESOLVED_RETENTION_HOURS = 48;
+const DASHBOARD_BOOT_STEPS = Object.freeze({
+    user: 15,
+    uptime: 13,
+    server: 13,
+    heartbeat: 13,
+    incidents: 10,
+    status: 16,
+    render: 20
+});
+const dashboardBootState = {
+    completed: new Set(),
+    finished: false
+};
+
+function setDashboardBootStage(message) {
+    const stage = document.getElementById('dashboard-boot-stage');
+    if (stage && stage.textContent !== message) stage.textContent = message;
+}
+
+function setDashboardBootPercent(percent) {
+    const safePercent = Math.max(0, Math.min(100, Math.round(percent)));
+    const fill = document.getElementById('dashboard-boot-progress-fill');
+    const progress = document.getElementById('dashboard-boot-progress');
+    const label = document.getElementById('dashboard-boot-percent');
+    if (fill) fill.style.transform = `scaleX(${safePercent / 100})`;
+    if (progress) progress.setAttribute('aria-valuenow', String(safePercent));
+    if (label) label.textContent = `${safePercent}%`;
+}
+
+function updateDashboardBootProgress() {
+    const totalWeight = Object.values(DASHBOARD_BOOT_STEPS).reduce((sum, weight) => sum + weight, 0);
+    const completedWeight = [...dashboardBootState.completed].reduce((sum, key) => sum + (DASHBOARD_BOOT_STEPS[key] || 0), 0);
+    setDashboardBootPercent((completedWeight / totalWeight) * 100);
+}
+
+function markDashboardBootStep(key) {
+    if (!DASHBOARD_BOOT_STEPS[key] || dashboardBootState.completed.has(key)) return;
+    dashboardBootState.completed.add(key);
+    updateDashboardBootProgress();
+}
+
+function beginDashboardBoot() {
+    dashboardBootState.completed.clear();
+    dashboardBootState.finished = false;
+    setDashboardBootPercent(0);
+    setDashboardBootStage('Connecting to Statrix…');
+}
+
+function finishDashboardBoot() {
+    if (dashboardBootState.finished) return;
+    dashboardBootState.finished = true;
+    setDashboardBootStage('Dashboard ready');
+    setDashboardBootPercent(100);
+
+    document.body.classList.add('loaded');
+    document.body.classList.remove('dashboard-booting');
+
+    const boot = document.getElementById('dashboard-boot');
+    if (!boot) return;
+    boot.setAttribute('aria-busy', 'false');
+    requestAnimationFrame(() => {
+        boot.classList.add('complete');
+        boot.setAttribute('aria-hidden', 'true');
+    });
+    window.setTimeout(() => {
+        if (boot.classList.contains('complete')) boot.style.display = 'none';
+    }, 300);
+}
+
+function failDashboardBoot() {
+    setDashboardBootStage('Dashboard could not be loaded');
+    const boot = document.getElementById('dashboard-boot');
+    const title = document.getElementById('dashboard-boot-title');
+    const error = document.getElementById('dashboard-boot-error');
+    const retry = document.getElementById('dashboard-boot-retry');
+    if (boot) {
+        boot.classList.add('error');
+        boot.setAttribute('aria-busy', 'false');
+    }
+    if (title) title.textContent = 'Dashboard unavailable';
+    if (error) error.hidden = false;
+    if (retry) retry.hidden = false;
+}
 
 function getAllMonitors() {
     return [
@@ -70,6 +153,15 @@ function animateCountUp(el, targetValue, duration = 400) {
         }
     }
     requestAnimationFrame(tick);
+}
+
+function setStatValue(el, targetValue) {
+    if (!el) return;
+    if (el.textContent.trim() === '--') {
+        el.textContent = targetValue;
+        return;
+    }
+    animateCountUp(el, targetValue);
 }
 const mobileSidebarMedia = window.matchMedia('(max-width: 768px)');
 let incidentTemplates = [];
@@ -329,15 +421,21 @@ function invalidateAgeCellCache() {
     _upDownCells = null;
 }
 
+function formatCheckAge(timestampMs) {
+    if (!Number.isFinite(timestampMs) || timestampMs <= 0) return '--';
+    const diffMs = Math.max(0, Date.now() - timestampMs);
+    if (diffMs < 5000) return 'just now';
+    if (diffMs < 60000) return `${Math.floor(diffMs / 1000)}s ago`;
+    return `${formatDurationFromMs(diffMs)} ago`;
+}
+
 function updateCheckAgeCells() {
+    if (document.hidden) return;
     if (!_checkAgeCells) _checkAgeCells = document.querySelectorAll('.check-age[data-last-check-ts]');
     _checkAgeCells.forEach((el) => {
         const ms = Number(el.dataset.lastCheckTs);
-        if (!Number.isFinite(ms) || ms <= 0) {
-            el.textContent = '--';
-            return;
-        }
-        el.textContent = formatCheckAge(ms);
+        const next = (!Number.isFinite(ms) || ms <= 0) ? '--' : formatCheckAge(ms);
+        if (el.textContent !== next) el.textContent = next;
     });
 }
 
@@ -349,10 +447,12 @@ function formatUpDownDuration(sinceMs) {
 }
 
 function updateUpDownCells() {
+    if (document.hidden) return;
     if (!_upDownCells) _upDownCells = document.querySelectorAll('.up-down-age[data-status][data-status-since-ts]');
     _upDownCells.forEach((el) => {
         const sinceMs = Number(el.dataset.statusSinceTs);
-        el.textContent = formatUpDownDuration(sinceMs);
+        const next = formatUpDownDuration(sinceMs);
+        if (el.textContent !== next) el.textContent = next;
     });
 }
 
@@ -373,6 +473,7 @@ function getStableLastCheckTimestamp(key, nextTimestampMs) {
 
 document.addEventListener('DOMContentLoaded', async () => {
     try {
+        beginDashboardBoot();
         await checkAuth();
         setupNavigation();
         setupLogout();
@@ -380,16 +481,31 @@ document.addEventListener('DOMContentLoaded', async () => {
         setupUserDropdown();
         setupModal();
 
-        await loadUserData();
-        await loadAllData();
+        setDashboardBootStage('Fetching account details and monitor data…');
+        const userDataReady = loadUserData().then(() => {
+            markDashboardBootStep('user');
+        });
+        await Promise.all([
+            userDataReady,
+            loadAllData({ trackBoot: true })
+        ]);
+        finishDashboardBoot();
 
-        state.refreshInterval = setInterval(loadAllData, DASHBOARD_POLL_MS);
+        state.refreshInterval = setInterval(() => {
+            if (!document.hidden) loadAllData();
+        }, DASHBOARD_POLL_MS);
         state.checkAgeInterval = setInterval(() => {
             updateCheckAgeCells();
             updateUpDownCells();
         }, CHECK_AGE_REFRESH_MS);
 
-        document.body.classList.add('loaded');
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+                updateCheckAgeCells();
+                updateUpDownCells();
+                loadAllData();
+            }
+        });
 
         setTimeout(() => {
             if (!window.location.hash) {
@@ -398,6 +514,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }, 50);
     } catch (error) {
         console.error('Initialization error:', error);
+        failDashboardBoot();
     }
 });
 
@@ -465,7 +582,8 @@ function setupUserDropdown() {
     if (dropdownBtn) {
         dropdownBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            dropdown.classList.toggle('open');
+            const isOpen = dropdown.classList.toggle('open');
+            dropdownBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
         });
     }
 
@@ -634,11 +752,11 @@ function updateUserUI() {
         const safeRole = escapeHtml(state.user.role || 'Admin');
         profileDisplay.innerHTML = `
             <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem;">
-                <div style="width: 64px; height: 64px; background: linear-gradient(135deg, var(--primary) 0%, #369a93 100%); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; font-weight: bold; color: #fff;">
+                <div style="width: 64px; height: 64px; background: linear-gradient(135deg, var(--primary) 0%, #26b3a0 100%); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; font-weight: bold; color: #e8edf4;">
                     ${initial}
                 </div>
                 <div>
-                    <h4 style="margin: 0; font-size: 1.1rem; color: #fff;">${safeName}</h4>
+                    <h4 style="margin: 0; font-size: 1.1rem; color: #e8edf4;">${safeName}</h4>
                     <p class="text-muted" style="margin: 0;">${safeEmail}</p>
                 </div>
             </div>
@@ -658,15 +776,30 @@ function updateUserUI() {
     }
 }
 
-async function loadAllData() {
+async function loadAllData(options = {}) {
+    const trackBoot = options.trackBoot === true;
     const requestSeq = ++loadAllDataRequestSeq;
     try {
         const endpoints = [
-            '/api/uptime-monitors',
-            '/api/heartbeat-monitors/server-agent',
-            '/api/heartbeat-monitors',
-            '/api/incidents'
+            { url: '/api/uptime-monitors', step: 'uptime' },
+            { url: '/api/heartbeat-monitors/server-agent', step: 'server' },
+            { url: '/api/heartbeat-monitors', step: 'heartbeat' },
+            { url: '/api/incidents', step: 'incidents' }
         ];
+        const statusDataPromise = (async () => {
+            try {
+                const response = await fetch(`/api/public/status?_=${Date.now()}`, {
+                    credentials: 'include',
+                    cache: 'no-store'
+                });
+                if (!response.ok) {
+                    return { data: null, error: new Error('Failed to load public status data') };
+                }
+                return { data: await response.json(), error: null };
+            } catch (error) {
+                return { data: null, error };
+            }
+        })();
         const fetchList = async (url) => {
             const response = await apiRequest(url);
             if (!response.ok) {
@@ -680,8 +813,28 @@ async function loadAllData() {
             return payload;
         };
 
-        const results = await Promise.allSettled(endpoints.map((url) => fetchList(url)));
+        const trackEndpointCompletion = (endpoint) => {
+            if (!trackBoot) return;
+            markDashboardBootStep(endpoint.step);
+            const completedCollections = endpoints.filter(item => dashboardBootState.completed.has(item.step)).length;
+            setDashboardBootStage(`Fetching monitor data… ${completedCollections} of ${endpoints.length} responses received`);
+        };
+
+        const results = await Promise.all(endpoints.map(async (endpoint) => {
+            try {
+                const value = await fetchList(endpoint.url);
+                trackEndpointCompletion(endpoint);
+                return { status: 'fulfilled', value };
+            } catch (reason) {
+                trackEndpointCompletion(endpoint);
+                return { status: 'rejected', reason };
+            }
+        }));
         if (requestSeq !== loadAllDataRequestSeq) return;
+
+        if (trackBoot && results.slice(0, 3).some(result => result.status === 'rejected')) {
+            throw new Error('Monitor registry could not be loaded completely');
+        }
 
         if (results[0].status === 'fulfilled') {
             state.monitors.uptime = results[0].value.map(m => ({
@@ -724,97 +877,101 @@ async function loadAllData() {
             console.warn('Failed to refresh incidents; keeping previous data:', results[3].reason);
         }
 
-        try {
-            const statusRes = await fetch(`/api/public/status?_=${Date.now()}`, {
-                credentials: 'include',
-                cache: 'no-store'
-            });
-            if (requestSeq !== loadAllDataRequestSeq) return;
-            if (statusRes.ok) {
-                const statusData = await statusRes.json();
-                if (requestSeq !== loadAllDataRequestSeq) return;
-
-                if (statusData.monitors && Array.isArray(statusData.monitors)) {
-                    statusData.monitors.forEach(statusMonitor => {
-                        const monitorList = statusMonitor.type === 'uptime'
-                            ? state.monitors.uptime
-                            : (statusMonitor.type === 'heartbeat' && statusMonitor.heartbeat_type === 'server_agent')
-                                ? state.monitors.server
-                                : statusMonitor.type === 'heartbeat'
-                                    ? state.monitors.heartbeat
-                                    : [];
-                        const monitor = monitorList.find(m => String(m.id) === String(statusMonitor.id));
-                        if (monitor) {
-                            const existingStatus = monitor.status;
-                            const incomingStatus = statusMonitor.status;
-                            monitor.uptime_percentage = statusMonitor.uptime_percentage;
-                            monitor.status = incomingStatus;
-                            monitor.status_since = mergeStatusSinceValue(
-                                monitor.status_since,
-                                statusMonitor.status_since,
-                                existingStatus,
-                                incomingStatus
-                            );
-                            monitor.first_data_at = statusMonitor.first_data_at || monitor.first_data_at || null;
-                            if (typeof statusMonitor.response_time_avg === 'number') {
-                                monitor.response_time_avg = statusMonitor.response_time_avg;
-                            }
-                            if (typeof statusMonitor.maintenance_mode === 'boolean') {
-                                monitor.maintenance_mode = statusMonitor.maintenance_mode;
-                            }
-                            if (statusMonitor.heartbeat_type) {
-                                monitor.heartbeat_type = statusMonitor.heartbeat_type;
-                            }
-                            if (statusMonitor.monitor_kind) {
-                                monitor.monitor_kind = statusMonitor.monitor_kind;
-                            }
-                            if (statusMonitor.history && Array.isArray(statusMonitor.history)) {
-                                monitor.history = statusMonitor.history;
-                            }
-                            const isServerMonitor = statusMonitor.type === 'heartbeat' && statusMonitor.heartbeat_type === 'server_agent';
-                            if (isServerMonitor && statusMonitor.metrics && typeof statusMonitor.metrics === 'object') {
-                                const metrics = statusMonitor.metrics;
-                                monitor.metrics = { ...metrics };
-
-                                const cpu = asNumberOrNull(metrics.cpu);
-                                const ram = asNumberOrNull(metrics.ram);
-                                const disk = asNumberOrNull(metrics.disk_percent);
-                                const netIn = asNumberOrNull(metrics.network_in);
-                                const netOut = asNumberOrNull(metrics.network_out);
-                                const load1 = asNumberOrNull(metrics.load_1);
-                                const load5 = asNumberOrNull(metrics.load_5);
-                                const load15 = asNumberOrNull(metrics.load_15);
-
-                                if (cpu !== null) monitor.cpu_percent = cpu;
-                                if (ram !== null) monitor.ram_percent = ram;
-                                if (disk !== null) monitor.disk_percent = disk;
-                                if (netIn !== null) monitor.network_in = netIn;
-                                if (netOut !== null) monitor.network_out = netOut;
-                                if (load1 !== null) monitor.load_1 = load1;
-                                if (load5 !== null) monitor.load_5 = load5;
-                                if (load15 !== null) monitor.load_15 = load15;
-                            }
-                        }
-                    });
-                }
-                if (statusData.overall_uptime !== null && statusData.overall_uptime !== undefined) {
-                    state.overallUptime = statusData.overall_uptime;
-                }
-            }
-        } catch (e) {
-            console.warn('Failed to fetch status data for uptime:', e);
+        if (trackBoot) setDashboardBootStage('Merging live monitor status…');
+        const statusResult = await statusDataPromise;
+        if (requestSeq !== loadAllDataRequestSeq) return;
+        if (statusResult.error) {
+            console.warn('Failed to fetch status data for uptime:', statusResult.error);
         }
+        if (statusResult.data) {
+            const statusData = statusResult.data;
+
+            if (statusData.monitors && Array.isArray(statusData.monitors)) {
+                statusData.monitors.forEach(statusMonitor => {
+                    const monitorList = statusMonitor.type === 'uptime'
+                        ? state.monitors.uptime
+                        : (statusMonitor.type === 'heartbeat' && statusMonitor.heartbeat_type === 'server_agent')
+                            ? state.monitors.server
+                            : statusMonitor.type === 'heartbeat'
+                                ? state.monitors.heartbeat
+                                : [];
+                    const monitor = monitorList.find(m => String(m.id) === String(statusMonitor.id));
+                    if (monitor) {
+                        const existingStatus = monitor.status;
+                        const incomingStatus = statusMonitor.status;
+                        monitor.uptime_percentage = statusMonitor.uptime_percentage;
+                        monitor.status = incomingStatus;
+                        monitor.status_since = mergeStatusSinceValue(
+                            monitor.status_since,
+                            statusMonitor.status_since,
+                            existingStatus,
+                            incomingStatus
+                        );
+                        monitor.first_data_at = statusMonitor.first_data_at || monitor.first_data_at || null;
+                        if (typeof statusMonitor.response_time_avg === 'number') {
+                            monitor.response_time_avg = statusMonitor.response_time_avg;
+                        }
+                        if (typeof statusMonitor.maintenance_mode === 'boolean') {
+                            monitor.maintenance_mode = statusMonitor.maintenance_mode;
+                        }
+                        if (statusMonitor.heartbeat_type) {
+                            monitor.heartbeat_type = statusMonitor.heartbeat_type;
+                        }
+                        if (statusMonitor.monitor_kind) {
+                            monitor.monitor_kind = statusMonitor.monitor_kind;
+                        }
+                        if (statusMonitor.history && Array.isArray(statusMonitor.history)) {
+                            monitor.history = statusMonitor.history;
+                        }
+                        const isServerMonitor = statusMonitor.type === 'heartbeat' && statusMonitor.heartbeat_type === 'server_agent';
+                        if (isServerMonitor && statusMonitor.metrics && typeof statusMonitor.metrics === 'object') {
+                            const metrics = statusMonitor.metrics;
+                            monitor.metrics = { ...metrics };
+
+                            const cpu = asNumberOrNull(metrics.cpu);
+                            const ram = asNumberOrNull(metrics.ram);
+                            const disk = asNumberOrNull(metrics.disk_percent);
+                            const netIn = asNumberOrNull(metrics.network_in);
+                            const netOut = asNumberOrNull(metrics.network_out);
+                            const load1 = asNumberOrNull(metrics.load_1);
+                            const load5 = asNumberOrNull(metrics.load_5);
+                            const load15 = asNumberOrNull(metrics.load_15);
+
+                            if (cpu !== null) monitor.cpu_percent = cpu;
+                            if (ram !== null) monitor.ram_percent = ram;
+                            if (disk !== null) monitor.disk_percent = disk;
+                            if (netIn !== null) monitor.network_in = netIn;
+                            if (netOut !== null) monitor.network_out = netOut;
+                            if (load1 !== null) monitor.load_1 = load1;
+                            if (load5 !== null) monitor.load_5 = load5;
+                            if (load15 !== null) monitor.load_15 = load15;
+                        }
+                    }
+                });
+            }
+            if (statusData.overall_uptime !== null && statusData.overall_uptime !== undefined) {
+                state.overallUptime = statusData.overall_uptime;
+            }
+        }
+        if (trackBoot) markDashboardBootStep('status');
         if (requestSeq !== loadAllDataRequestSeq) return;
 
+        if (trackBoot) {
+            setDashboardBootStage('Rendering dashboard…');
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            if (requestSeq !== loadAllDataRequestSeq) return;
+        }
         updateSidebarCounts();
         refreshCurrentView();
         updateStats();
+        if (trackBoot) markDashboardBootStep('render');
         if (state.activeTab === 'system') {
             await loadSystemResources();
         }
     } catch (error) {
         console.error('Error loading data:', error);
-        showToast('Failed to load dashboard data', 'error');
+        if (!trackBoot) showToast('Failed to load dashboard data', 'error');
+        if (trackBoot) throw error;
     }
 }
 
@@ -845,6 +1002,15 @@ function renderSystemResources(data) {
     const display = (value) => (value === null || value === undefined || value === '' ? '--' : String(value));
     const formatInt = (value) => (Number.isFinite(value) ? Number(value).toLocaleString() : '--');
     const formatPercent = (value) => (Number.isFinite(value) ? `${Number(value).toFixed(2)}%` : '--');
+    const formatUtcDateTime = (value) => {
+        if (!value) return '--';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return '--';
+        const month = date.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' });
+        const hours = String(date.getUTCHours()).padStart(2, '0');
+        const minutes = String(date.getUTCMinutes()).padStart(2, '0');
+        return `${month} ${date.getUTCDate()}, ${date.getUTCFullYear()}, ${hours}:${minutes} UTC`;
+    };
     const formatCacheBackend = (value) => {
         const key = String(value || '').trim().toLowerCase();
         if (!key) return '--';
@@ -860,7 +1026,7 @@ function renderSystemResources(data) {
     const cacheBreakdown = document.getElementById('system-cache-breakdown');
     if (cacheBackend) cacheBackend.textContent = formatCacheBackend(cache.backend);
     if (cacheEnabled) cacheEnabled.textContent = cache.enabled ? 'Yes' : 'No';
-    if (cacheLoaded) cacheLoaded.textContent = cache.loaded_at ? new Date(cache.loaded_at).toISOString() : '--';
+    if (cacheLoaded) cacheLoaded.textContent = formatUtcDateTime(cache.loaded_at);
     if (cacheTotal) cacheTotal.textContent = formatInt(counts.total_items);
 
     if (cacheBreakdown) {
@@ -868,7 +1034,7 @@ function renderSystemResources(data) {
             .filter(([key]) => key !== 'total_items')
             .map(([key, value]) => `
                 <div class="settings-item" style="padding: 0.4rem 0; border-bottom: 1px solid rgba(255,255,255,0.05);">
-                    <span class="settings-label">${escapeHtml(key.replace(/_/g, ' '))}</span>
+                    <span class="settings-label">${escapeHtml(key.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()))}</span>
                     <span class="settings-value">${formatInt(value)}</span>
                 </div>
             `)
@@ -884,8 +1050,8 @@ function renderSystemResources(data) {
     const platformEl = document.getElementById('system-platform');
     const memoryEl = document.getElementById('system-memory');
 
-    if (serverTime) serverTime.textContent = data.server_time_utc ? new Date(data.server_time_utc).toISOString() : '--';
-    if (appStarted) appStarted.textContent = data.app_start_utc ? new Date(data.app_start_utc).toISOString() : '--';
+    if (serverTime) serverTime.textContent = formatUtcDateTime(data.server_time_utc);
+    if (appStarted) appStarted.textContent = formatUtcDateTime(data.app_start_utc);
     if (uptimeEl) uptimeEl.textContent = formatUptimeSeconds(data.uptime_seconds);
     if (pidEl) pidEl.textContent = data.process?.pid ?? '--';
     if (pyEl) pyEl.textContent = data.process?.python_version ?? '--';
@@ -1061,7 +1227,7 @@ function filterMonitors(type) {
 
     if (query) {
         filtered = filtered.filter(m =>
-            m.name.toLowerCase().includes(query) ||
+            String(m.name || '').toLowerCase().includes(query) ||
             (m.target && m.target.toLowerCase().includes(query)) ||
             (m.sid && m.sid.toLowerCase().includes(query))
         );
@@ -1208,9 +1374,11 @@ function positionDropdownMenu(type, menuKey) {
 
 function toggleFilterMenu(type) {
     const menu = document.getElementById(`${type}-filter-menu`);
+    const button = document.getElementById(`${type}-filter-btn`);
     if (!menu) return;
 
     const isVisible = menu.classList.contains('show');
+    button?.setAttribute('aria-expanded', isVisible ? 'false' : 'true');
 
     document.querySelectorAll('.dropdown-menu').forEach(m => {
         if (m !== menu) {
@@ -1235,9 +1403,11 @@ function toggleFilterMenu(type) {
 
 function toggleSortMenu(type) {
     const menu = document.getElementById(`${type}-sort-menu`);
+    const button = document.getElementById(`${type}-sort-btn`);
     if (!menu) return;
 
     const isVisible = menu.classList.contains('show');
+    button?.setAttribute('aria-expanded', isVisible ? 'false' : 'true');
 
     document.querySelectorAll('.dropdown-menu').forEach(m => {
         if (m !== menu) {
@@ -1269,6 +1439,7 @@ function applyFilters(type) {
 
     state.filters = state.filters || {};
     state.filters[type] = { status: statusFilters, type: typeFilters };
+    if (state.pagination[type]) state.pagination[type].page = 1;
 
     filterMonitors(type);
 }
@@ -1327,34 +1498,28 @@ function updateStats() {
     const incidentsOpen = state.incidents.filter(i => i.status === 'open').length;
     const incidentsTotal = state.incidents.length;
 
-    let uptimePercent;
-    let upCount = 0;
-    let downCount = 0;
-    if (state.overallUptime !== null && state.overallUptime !== undefined) {
-        uptimePercent = state.overallUptime.toFixed(4);
-        upCount = Math.round((state.overallUptime / 100) * total);
-        downCount = total - upCount;
-    } else {
-        upCount =
-            state.monitors.uptime.filter(m => m.enabled).length +
-            state.monitors.server.filter(m => m.last_report_at).length +
-            state.monitors.heartbeat.filter(m => m.last_ping_at).length;
+    const uptimePercentText = (state.overallUptime !== null && state.overallUptime !== undefined)
+        ? formatUptimePercent(state.overallUptime) || '--'
+        : '--';
 
-        downCount = total - upCount;
-        uptimePercent = total > 0 ? ((upCount / total) * 100).toFixed(4) : '100.0000';
-    }
+    // Up/down counts describe current monitor health, not historical uptime.
+    const downCount =
+        state.monitors.uptime.filter(m => m.status === 'down' || !m.enabled).length +
+        serverDown +
+        heartbeatDown;
+    const upCount = Math.max(0, total - downCount);
 
     const statrixWebsiteTotal = document.getElementById('statrix-website-total');
-    animateCountUp(statrixWebsiteTotal, websiteTotal);
+    setStatValue(statrixWebsiteTotal, websiteTotal);
 
     const statrixHeartbeatTotal = document.getElementById('statrix-heartbeat-total');
-    animateCountUp(statrixHeartbeatTotal, heartbeatTotal);
+    setStatValue(statrixHeartbeatTotal, heartbeatTotal);
 
     const statrixServerTotal = document.getElementById('statrix-server-total');
-    animateCountUp(statrixServerTotal, serverTotal);
+    setStatValue(statrixServerTotal, serverTotal);
 
     const overallUptimeEl = document.getElementById('overall-uptime-value');
-    if (overallUptimeEl) overallUptimeEl.textContent = `${uptimePercent}%`;
+    if (overallUptimeEl) overallUptimeEl.textContent = uptimePercentText;
 
     const statTotalEl = document.getElementById('stat-total-monitors');
     const statUpEl = document.getElementById('stat-up-monitors');
@@ -1364,7 +1529,7 @@ function updateStats() {
     if (statTotalEl) statTotalEl.textContent = total;
     if (statUpEl) statUpEl.textContent = upCount;
     if (statDownEl) statDownEl.textContent = downCount;
-    if (statUptimeEl) statUptimeEl.textContent = `${uptimePercent}%`;
+    if (statUptimeEl) statUptimeEl.textContent = uptimePercentText;
 
     const uptimeTotalEl = document.getElementById('stat-uptime-total');
     const uptimeDownEl = document.getElementById('stat-uptime-down');
@@ -1403,12 +1568,12 @@ function updateStats() {
     }
 
     if (uptimePercentageEl) {
-        uptimePercentageEl.textContent = `${uptimePercent}%`;
+        uptimePercentageEl.textContent = uptimePercentText;
     }
 
     const accountUptimeEl = document.getElementById('account-uptime');
     if (accountUptimeEl) {
-        const newVal = `${uptimePercent}%`;
+        const newVal = uptimePercentText;
         if (accountUptimeEl.textContent !== newVal) {
             accountUptimeEl.textContent = newVal;
             accountUptimeEl.classList.remove('value-updated');
@@ -1436,23 +1601,14 @@ function loadOverview() {
 }
 
 function loadUptimeTab() {
-    const allMonitors = getAllMonitors();
-
-    const activeTypeTab = document.querySelector('.monitor-type-tab.active');
-    const filterType = activeTypeTab ? activeTypeTab.dataset.type : 'all';
-
-    let filteredMonitors = allMonitors;
-    if (filterType !== 'all') {
-        filteredMonitors = allMonitors.filter(m => m.monitorType === filterType);
-    }
-
-    renderMonitorTable(filteredMonitors, 'uptime-monitors-list', false, 'uptime');
+    filterMonitors('uptime');
 }
 
 function filterByType(type) {
     document.querySelectorAll('.monitor-type-tab').forEach(tab => {
         tab.classList.toggle('active', tab.dataset.type === type);
     });
+    if (state.pagination.uptime) state.pagination.uptime.page = 1;
 
     loadUptimeTab();
 }
@@ -1556,7 +1712,7 @@ function loadIncidentsTab() {
             <div class="incident-row">
                 <div class="monitor-name-cell">
                     <div>
-                        <div style="font-weight: 600; color: #fff; margin-bottom: 0.35rem;">${escapeHtml(incident.title || 'Untitled Incident')}</div>
+                        <div style="font-weight: 600; color: #e8edf4; margin-bottom: 0.35rem;">${escapeHtml(incident.title || 'Untitled Incident')}</div>
                         <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.35rem;">
                             <span class="incident-source-badge">${escapeHtml(sourceLabel)}</span>
                             <span class="incident-source-badge">Affected: ${escapeHtml(affectedMonitorLabel)}</span>
@@ -1767,14 +1923,14 @@ function getStatusDropdownOptions(sourceType, monitor) {
 
     if (isMaintenanceMode) {
         return `
-            <a href="#" class="dropdown-item" onclick="endMaintenanceMode('${sourceType}', '${monitor.id}'); closeAllDropdowns(); return false;">
+            <a href="#" role="menuitem" class="dropdown-item" onclick="endMaintenanceMode('${sourceType}', '${monitor.id}'); closeAllDropdowns(); return false;">
                 <i class="fas fa-check-circle"></i> Active Mode
             </a>
         `;
     }
 
     return `
-        <a href="#" class="dropdown-item" onclick="setMaintenanceMode('${sourceType}', '${monitor.id}'); closeAllDropdowns(); return false;">
+        <a href="#" role="menuitem" class="dropdown-item" onclick="setMaintenanceMode('${sourceType}', '${monitor.id}'); closeAllDropdowns(); return false;">
             <i class="fas fa-wrench"></i> Maintenance Mode
         </a>
     `;
@@ -1858,7 +2014,7 @@ function getServerUsageBarsHtml(monitor) {
         ? normalizeBarPercent((netTotalBitsPerSec / 100000000) * 100, 3)
         : 0;
     const netInRatio = netTotalBitsPerSec > 0 ? (inBitsPerSec / netTotalBitsPerSec) * 100 : 50;
-    const netGradient = `background: linear-gradient(to right, #70c86d ${netInRatio.toFixed(1)}%, #56c1df ${netInRatio.toFixed(1)}%);`;
+    const netGradient = `background: linear-gradient(to right, #34d399 ${netInRatio.toFixed(1)}%, #38bdd0 ${netInRatio.toFixed(1)}%);`;
 
     return `
         <div class="server-quick-bars">
@@ -1880,11 +2036,16 @@ function renderMonitorTable(monitors, containerId, isOverview = false, type = nu
     }
 
     if (monitors.length === 0) {
+        const hasAnyMonitors = type ? getAllMonitors().length > 0 : false;
+        const emptyTitle = hasAnyMonitors ? 'No Matching Monitors' : 'No Monitors Found';
+        const emptyCopy = hasAnyMonitors
+            ? 'Try changing the search, filters, or monitor type.'
+            : 'Add your first monitor to start tracking uptime.';
         container.innerHTML = `
             <div class="panel-placeholder">
                 <i class="fas fa-inbox"></i>
-                <h3>No Monitors Found</h3>
-                <p>Add your first monitor to start tracking uptime.</p>
+                <h3>${emptyTitle}</h3>
+                <p>${emptyCopy}</p>
             </div>
         `;
 
@@ -1922,7 +2083,7 @@ function renderMonitorTable(monitors, containerId, isOverview = false, type = nu
         let subText = '';
         let badge = '';
         const uptimeValue = m.uptime_percentage !== null && m.uptime_percentage !== undefined
-            ? (typeof m.uptime_percentage === 'number' ? m.uptime_percentage.toFixed(4) + '%' : `${m.uptime_percentage}%`)
+            ? (formatUptimePercent(m.uptime_percentage) || 'N/A')
             : 'N/A';
         let uptimeHtml = uptimeValue;
         const sourceType = getSourceTypeFromMonitor(m);
@@ -1939,7 +2100,7 @@ function renderMonitorTable(monitors, containerId, isOverview = false, type = nu
             metricsHtml = isOverview ? '' : getServerUsageBarsHtml(m);
         } else if (sourceType === MONITOR_SOURCE.HEARTBEAT_CRONJOB) {
             statusClass = m.maintenance_mode === true ? 'maintenance' : (m.status || (m.last_ping_at ? 'up' : 'unknown'));
-            subText = 'Ping Policy: 1min';
+            subText = 'Ping Policy: 1 min';
             badge = getCompactSourceTypeLabel(sourceType);
         }
 
@@ -1953,10 +2114,10 @@ function renderMonitorTable(monitors, containerId, isOverview = false, type = nu
         lastCheckTimestampMs = getStableLastCheckTimestamp(stableKey, lastCheckTimestampMs);
 
         const statusSinceMs = getStatusSinceTimestampMs(m, sourceType, statusClass);
-        const upDownDuration = formatUpDownDuration(statusClass, statusSinceMs);
+        const upDownDuration = formatUpDownDuration(statusSinceMs);
         const upDownColor = statusClass === 'up'
-            ? '#44b6ae'
-            : (statusClass === 'down' ? '#e74c3c' : '#6b7785');
+            ? '#2fd6c0'
+            : (statusClass === 'down' ? '#f87171' : '#5b6b7d');
 
         const hasHistory = m.history && Array.isArray(m.history) && m.history.length > 0;
         const isActiveOrUp = statusClass === 'up';
@@ -1968,19 +2129,19 @@ function renderMonitorTable(monitors, containerId, isOverview = false, type = nu
                 const entry = i < len ? m.history[i] : 'unknown';
                 const dayStatus = (entry && typeof entry === 'object') ? (entry.status || 'unknown') : entry;
                 const color = dayStatus === 'up'
-                    ? '#44b6ae'
+                    ? '#2fd6c0'
                     : (dayStatus === 'down'
-                        ? '#e74c3c'
+                        ? '#f87171'
                         : (dayStatus === 'partial'
-                            ? '#f3c200'
-                            : (dayStatus === 'maintenance' ? '#1f2937' : '#6b7785')));
+                            ? '#fbbf24'
+                            : (dayStatus === 'maintenance' ? '#46536a' : '#5b6b7d')));
                 uptimeBarHtml += `<div class="mini-bar-segment" style="width: 8px; height: 16px; border-radius: 2px; background: ${color};"></div>`;
             }
             uptimeBarHtml += '</div>';
         } else if (isActiveOrUp) {
             uptimeBarHtml = '<div class="mini-uptime-bar" style="display: flex; gap: 2px; margin-top: 4px;">';
             for (let i = 0; i < 7; i++) {
-                uptimeBarHtml += `<div class="mini-bar-segment" style="width: 8px; height: 16px; border-radius: 2px; background: #6b7785;"></div>`;
+                uptimeBarHtml += `<div class="mini-bar-segment" style="width: 8px; height: 16px; border-radius: 2px; background: #5b6b7d;"></div>`;
             }
             uptimeBarHtml += '</div>';
         }
@@ -1997,17 +2158,17 @@ function renderMonitorTable(monitors, containerId, isOverview = false, type = nu
         let actions = '';
         if (showActions) {
             actions = `
-                <button class="btn-action-icon" onclick="setVisibility('${sourceType}', '${m.id}', ${!isPublic})" title="${isPublic ? 'Make Private' : 'Make Public'}">
-                    <i class="fas fa-${isPublic ? 'eye' : 'eye-slash'}" style="color: ${isPublic ? '#44b6ae' : 'inherit'};"></i>
+                <button class="btn-action-icon" onclick="setVisibility('${sourceType}', '${m.id}', ${!isPublic})" title="${isPublic ? 'Make Private' : 'Make Public'}" aria-label="${isPublic ? 'Make private' : 'Make public'}">
+                    <i class="fas fa-${isPublic ? 'eye' : 'eye-slash'}" style="color: ${isPublic ? '#2fd6c0' : 'inherit'};"></i>
                 </button>
-                <button class="btn-action-icon" onclick="showAddMonitorModal('${sourceType}', '${m.id}')" title="Edit Monitor">
+                <button class="btn-action-icon" onclick="showAddMonitorModal('${sourceType}', '${m.id}')" title="Edit Monitor" aria-label="Edit monitor">
                     <i class="fas fa-pencil-alt"></i>
                 </button>
-                <button class="btn-action-icon" onclick="openMonitorTools('${sourceType}', '${m.id}')" title="Monitor Tools">
+                <button class="btn-action-icon" onclick="openMonitorTools('${sourceType}', '${m.id}')" title="Monitor Tools" aria-label="Open monitor tools">
                     <i class="fas fa-cog"></i>
                 </button>
-                <button class="btn-action-icon mobile-maintenance-btn" onclick="${isMaintenanceMode ? `endMaintenanceMode('${sourceType}', '${m.id}')` : `setMaintenanceMode('${sourceType}', '${m.id}')`}" title="${isMaintenanceMode ? 'End Maintenance' : 'Maintenance Mode'}">
-                    <i class="fas fa-${isMaintenanceMode ? 'check-circle' : 'wrench'}" style="color: ${isMaintenanceMode ? '#44b6ae' : 'inherit'};"></i>
+                <button class="btn-action-icon mobile-maintenance-btn" onclick="${isMaintenanceMode ? `endMaintenanceMode('${sourceType}', '${m.id}')` : `setMaintenanceMode('${sourceType}', '${m.id}')`}" title="${isMaintenanceMode ? 'End Maintenance' : 'Maintenance Mode'}" aria-label="${isMaintenanceMode ? 'End maintenance' : 'Start maintenance'}">
+                    <i class="fas fa-${isMaintenanceMode ? 'check-circle' : 'wrench'}" style="color: ${isMaintenanceMode ? '#2fd6c0' : 'inherit'};"></i>
                 </button>
             `;
         }
@@ -2074,7 +2235,7 @@ function renderMonitorTable(monitors, containerId, isOverview = false, type = nu
                     <div class="monitor-name-info">
                         ${monitorNameMarkup}
                         ${metricsHtml}
-                        ${subText ? `<span class="monitor-sub-text">${subText}</span>` : ''}
+                        ${subText ? `<span class="monitor-sub-text">${escapeHtml(subText)}</span>` : ''}
                         ${mobileSummaryHtml}
                     </div>
                 </td>
@@ -2100,10 +2261,10 @@ function renderMonitorTable(monitors, containerId, isOverview = false, type = nu
                 </td>
                 <td class="col-status" data-label="Status">
                     <div class="status-dropdown" style="position: relative; display: inline-block;">
-                        <button class="status-dropdown-btn dropdown-toggle ${statusBadgeClass}" onclick="toggleStatusDropdown(event, this)" style="border: none; background: transparent; cursor: pointer; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: 600;">
+                        <button class="status-dropdown-btn dropdown-toggle ${statusBadgeClass}" onclick="toggleStatusDropdown(event, this)" aria-haspopup="menu" aria-expanded="false" style="border: none; background: transparent; cursor: pointer; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: 600;">
                             ${statusText} <i class="fas fa-caret-down" style="margin-left: 4px; font-size: 10px;"></i>
                         </button>
-                        <div class="dropdown-menu status-dropdown-menu" data-monitor-id="${m.id}" style="display: none; min-width: 280px; position: absolute; top: 100%; left: 0; margin-top: 4px; z-index: 1000;">
+                        <div class="dropdown-menu status-dropdown-menu" role="menu" data-monitor-id="${m.id}" style="display: none; min-width: 280px; position: absolute; top: 100%; left: 0; margin-top: 4px; z-index: 1000;">
                             ${getStatusDropdownOptions(sourceType, m)}
                         </div>
                     </div>
@@ -2336,11 +2497,11 @@ function createServerDetailChart(chartKey, canvasId, labels, datasets, options =
     const yScale = {
         beginAtZero: true,
         ticks: {
-            color: '#96a8bd',
+            color: '#9fadc0',
             maxTicksLimit: 6,
             callback: options.yTickFormatter || undefined
         },
-        grid: { color: 'rgba(78, 93, 111, 0.35)' }
+        grid: { color: 'rgba(91, 107, 125, 0.35)' }
     };
     if (typeof options.maxY === 'number') {
         yScale.max = options.maxY;
@@ -2362,7 +2523,7 @@ function createServerDetailChart(chartKey, canvasId, labels, datasets, options =
                 legend: {
                     position: 'top',
                     labels: {
-                        color: '#d7e2f0',
+                        color: '#e8edf4',
                         boxWidth: 14,
                         usePointStyle: false
                     }
@@ -2376,7 +2537,7 @@ function createServerDetailChart(chartKey, canvasId, labels, datasets, options =
                 x: {
                     offset: true,
                     ticks: {
-                        color: '#8da0b6',
+                        color: '#9fadc0',
                         maxRotation: 0,
                         minRotation: 0,
                         autoSkip: true,
@@ -2384,7 +2545,7 @@ function createServerDetailChart(chartKey, canvasId, labels, datasets, options =
                         padding: options.xTickPadding || 8,
                         font: { size: options.xTickFontSize || 11 }
                     },
-                    grid: { color: 'rgba(78, 93, 111, 0.25)' }
+                    grid: { color: 'rgba(91, 107, 125, 0.25)' }
                 },
                 y: yScale
             }
@@ -2555,8 +2716,8 @@ function renderServerDetailCharts(history, hours) {
         {
             label: 'CPU %',
             data: history.map(point => asNumberOrNull(point.cpu_percent)),
-            borderColor: '#47c3ba',
-            backgroundColor: 'rgba(71, 195, 186, 0.12)',
+            borderColor: '#2fd6c0',
+            backgroundColor: 'rgba(47, 214, 192, 0.12)',
             fill: true,
             pointRadius: 0,
             tension: 0.25
@@ -2564,8 +2725,8 @@ function renderServerDetailCharts(history, hours) {
         {
             label: 'IOWait %',
             data: history.map(point => asNumberOrNull(point.cpu_io_wait)),
-            borderColor: '#f15b5b',
-            backgroundColor: 'rgba(241, 91, 91, 0.05)',
+            borderColor: '#f87171',
+            backgroundColor: 'rgba(248, 113, 113, 0.05)',
             fill: false,
             pointRadius: 0,
             tension: 0.25
@@ -2573,8 +2734,8 @@ function renderServerDetailCharts(history, hours) {
         {
             label: 'Steal %',
             data: history.map(point => asNumberOrNull(point.cpu_steal)),
-            borderColor: '#e3d450',
-            backgroundColor: 'rgba(227, 212, 80, 0.05)',
+            borderColor: '#fbbf24',
+            backgroundColor: 'rgba(251, 191, 36, 0.05)',
             fill: false,
             pointRadius: 0,
             tension: 0.25
@@ -2589,8 +2750,8 @@ function renderServerDetailCharts(history, hours) {
         {
             label: 'RAM %',
             data: history.map(point => asNumberOrNull(point.ram_percent)),
-            borderColor: '#5cb8df',
-            backgroundColor: 'rgba(92, 184, 223, 0.12)',
+            borderColor: '#60a5fa',
+            backgroundColor: 'rgba(96, 165, 250, 0.12)',
             fill: true,
             pointRadius: 0,
             tension: 0.25
@@ -2598,8 +2759,8 @@ function renderServerDetailCharts(history, hours) {
         {
             label: 'Swap %',
             data: history.map(point => asNumberOrNull(point.ram_swap_percent)),
-            borderColor: '#c26cae',
-            backgroundColor: 'rgba(194, 108, 174, 0.05)',
+            borderColor: '#a78bfa',
+            backgroundColor: 'rgba(167, 139, 250, 0.05)',
             fill: false,
             pointRadius: 0,
             tension: 0.25
@@ -2607,8 +2768,8 @@ function renderServerDetailCharts(history, hours) {
         {
             label: 'Cache %',
             data: history.map(point => asNumberOrNull(point.ram_cache_percent)),
-            borderColor: '#8ccf52',
-            backgroundColor: 'rgba(140, 207, 82, 0.05)',
+            borderColor: '#34d399',
+            backgroundColor: 'rgba(52, 211, 153, 0.05)',
             fill: false,
             pointRadius: 0,
             tension: 0.25
@@ -2623,8 +2784,8 @@ function renderServerDetailCharts(history, hours) {
         {
             label: 'In Mbps',
             data: history.map(point => toMbpsFromBytesPerSecond(point.network_in)),
-            borderColor: '#80c56b',
-            backgroundColor: 'rgba(128, 197, 107, 0.14)',
+            borderColor: '#34d399',
+            backgroundColor: 'rgba(52, 211, 153, 0.14)',
             fill: true,
             pointRadius: 0,
             tension: 0.2
@@ -2632,8 +2793,8 @@ function renderServerDetailCharts(history, hours) {
         {
             label: 'Out Mbps',
             data: history.map(point => toMbpsFromBytesPerSecond(point.network_out)),
-            borderColor: '#d2a365',
-            backgroundColor: 'rgba(210, 163, 101, 0.12)',
+            borderColor: '#fbbf24',
+            backgroundColor: 'rgba(251, 191, 36, 0.12)',
             fill: true,
             pointRadius: 0,
             tension: 0.2
@@ -2647,8 +2808,8 @@ function renderServerDetailCharts(history, hours) {
         {
             label: 'Disk %',
             data: history.map(point => asNumberOrNull(point.disk_percent)),
-            borderColor: '#63c9ee',
-            backgroundColor: 'rgba(99, 201, 238, 0.12)',
+            borderColor: '#60a5fa',
+            backgroundColor: 'rgba(96, 165, 250, 0.12)',
             fill: true,
             pointRadius: 0,
             tension: 0.2
@@ -3201,7 +3362,7 @@ function showDeleteMonitorDialog(sourceType, id, returnMode = '', returnPlatform
 
     showModal(`
         <div class="modal-header">
-            <h2 class="modal-title"><i class="fas fa-trash-alt" style="color:#e74c3c;"></i> Delete Monitor</h2>
+            <h2 class="modal-title"><i class="fas fa-trash-alt" style="color:#f87171;"></i> Delete Monitor</h2>
         </div>
         <div class="modal-body">
             <p style="margin:0 0 12px; color:var(--text-muted);">
@@ -3296,6 +3457,10 @@ function showAddMonitorModal(type = 'website', editId = null) {
 
     onMonitorTypeChange();
 
+    window.setTimeout(() => {
+        document.getElementById('mon-name')?.focus({ preventScroll: true });
+    }, 50);
+
     if (!editId && initialType === 'heartbeat') {
         const heartbeatTypeEl = document.getElementById('mon-heartbeat-type');
         if (heartbeatTypeEl) {
@@ -3319,15 +3484,15 @@ function getAddMonitorModalHTML(initialType, isEdit = false) {
     return `
         <div class="add-monitor-modal">
             <div class="add-monitor-modal-header">
-                <h2 style="margin:0; font-size:1.15rem; font-weight:600; color:#fff;">
-                    <i class="fas ${titleIcon}" style="color:#44b6ae; margin-right:8px;"></i>${title}
+                <h2 style="margin:0; font-size:1.15rem; font-weight:600; color:#e8edf4;">
+                    <i class="fas ${titleIcon}" style="color:#2fd6c0; margin-right:8px;"></i>${title}
                 </h2>
             </div>
             <div class="add-monitor-modal-body">
-                <form id="add-monitor-form" onsubmit="return false;">
+                <form id="add-monitor-form" onsubmit="submitAddMonitor(); return false;">
                     <div class="form-group" style="margin-bottom:16px;">
-                        <label style="display:block; margin-bottom:6px; font-size:0.85rem; color:#c0c6ce; font-weight:500;">Monitor Type</label>
-                        <select id="monitor-type-select" onchange="onMonitorTypeChange()" style="width:100%; padding:9px 12px; background:#1a1f26; border:1px solid #3a424d; border-radius:4px; color:#fff; font-size:0.9rem;">
+                        <label for="monitor-type-select" style="display:block; margin-bottom:6px; font-size:0.85rem; color:#9fadc0; font-weight:500;">Monitor Type</label>
+                        <select id="monitor-type-select" onchange="onMonitorTypeChange()" style="width:100%; padding:9px 12px; background:#0d1319; border:1px solid #232d3a; border-radius:4px; color:#e8edf4; font-size:0.9rem;">
                             <option value="website" ${initialType === 'website' ? 'selected' : ''}>Website Monitor</option>
                             <option value="heartbeat" ${initialType === 'heartbeat' ? 'selected' : ''}>Heartbeat Monitor</option>
                         </select>
@@ -3335,10 +3500,10 @@ function getAddMonitorModalHTML(initialType, isEdit = false) {
 
                     <div id="monitor-dynamic-fields"></div>
 
-                    <div class="form-group" id="advanced-settings-toggle" style="margin-bottom:12px; margin-top:8px;">
-                        <a href="#" onclick="toggleAdvancedSettings(); return false;" style="color:#44b6ae; text-decoration:none; font-size:0.85rem;">
-                            <i class="fas fa-cog"></i> show advanced settings <i class="fas fa-chevron-down" id="advanced-toggle-icon"></i>
-                        </a>
+                    <div class="form-group" id="advanced-settings-toggle-container" style="margin-bottom:12px; margin-top:8px;">
+                        <button type="button" id="advanced-settings-toggle" class="advanced-settings-toggle" onclick="toggleAdvancedSettings()" aria-expanded="false" aria-controls="advanced-settings" style="color:#2fd6c0; background:none; border:0; padding:0; font:inherit; font-size:0.85rem; cursor:pointer;">
+                            <i class="fas fa-cog"></i> Show advanced settings <i class="fas fa-chevron-down" id="advanced-toggle-icon"></i>
+                        </button>
                     </div>
 
                     <div id="advanced-settings" style="display:none;">
@@ -3347,7 +3512,7 @@ function getAddMonitorModalHTML(initialType, isEdit = false) {
 
                     <div class="add-monitor-modal-actions">
                         <button type="button" class="btn btn-secondary" onclick="hideModal()" style="padding:9px 18px;">Cancel</button>
-                        <button type="button" class="btn btn-primary" id="add-monitor-submit-btn" onclick="submitAddMonitor()" style="padding:9px 24px; background:#44b6ae; border-color:#44b6ae;">
+                        <button type="submit" class="btn btn-primary" id="add-monitor-submit-btn" style="padding:9px 24px; background:#2fd6c0; border-color:#2fd6c0;">
                             <i class="fas ${submitIcon}"></i> ${submitLabel}
                         </button>
                     </div>
@@ -3400,9 +3565,9 @@ function onMonitorTypeChange() {
     if (icon) { icon.className = 'fas fa-chevron-down'; }
 }
 
-const _inputStyle = 'width:100%; padding:9px 12px; background:#1a1f26; border:1px solid #3a424d; border-radius:4px; color:#fff; font-size:0.9rem;';
-const _labelStyle = 'display:block; margin-bottom:6px; font-size:0.85rem; color:#c0c6ce; font-weight:500;';
-const _hintStyle = 'font-size:0.78rem; color:#6b7785; margin-top:4px; margin-bottom:0;';
+const _inputStyle = 'width:100%; padding:9px 12px; background:#0d1319; border:1px solid #232d3a; border-radius:4px; color:#e8edf4; font-size:0.9rem;';
+const _labelStyle = 'display:block; margin-bottom:6px; font-size:0.85rem; color:#9fadc0; font-weight:500;';
+const _hintStyle = 'font-size:0.78rem; color:#5b6b7d; margin-top:4px; margin-bottom:0;';
 const _groupStyle = 'margin-bottom:16px;';
 
 function getDynamicFieldsHTML(type) {
@@ -3410,8 +3575,8 @@ function getDynamicFieldsHTML(type) {
 
     html += `
         <div class="form-group" style="${_groupStyle}">
-            <label style="${_labelStyle}">Monitor Name *</label>
-            <input type="text" id="mon-name" placeholder="My Website" style="${_inputStyle}">
+            <label for="mon-name" style="${_labelStyle}">Monitor Name *</label>
+            <input type="text" id="mon-name" required placeholder="My Website" style="${_inputStyle}">
             <p style="${_hintStyle}">A user friendly name for your monitor to help you identify it. E.g: My 3rd Website</p>
         </div>
     `;
@@ -3419,8 +3584,8 @@ function getDynamicFieldsHTML(type) {
     if (type === 'website') {
         html += `
             <div class="form-group" style="${_groupStyle}">
-                <label style="${_labelStyle}">Website Link *</label>
-                <input type="text" id="mon-target" placeholder="https://example.com" style="${_inputStyle}">
+                <label for="mon-target" style="${_labelStyle}">Website Link *</label>
+                <input type="text" id="mon-target" required inputmode="url" placeholder="https://example.com" style="${_inputStyle}">
                 <p style="${_hintStyle}">E.g: http://google.com or google.com or https://google.com</p>
                 <p style="${_hintStyle}">This will be the link our system will access to make sure your website is online.</p>
             </div>
@@ -3430,7 +3595,7 @@ function getDynamicFieldsHTML(type) {
     if (type === 'heartbeat') {
         html += `
             <div class="form-group" style="${_groupStyle}">
-                <label style="${_labelStyle}">Heartbeat Type</label>
+                <label for="mon-heartbeat-type" style="${_labelStyle}">Heartbeat Type</label>
                 <select id="mon-heartbeat-type" style="${_inputStyle}">
                     <option value="cronjob" selected>Cronjob</option>
                     <option value="server_agent">Server Agent</option>
@@ -3442,7 +3607,7 @@ function getDynamicFieldsHTML(type) {
 
     html += `
         <div class="form-group" style="${_groupStyle}">
-            <label style="${_labelStyle}">(Optional) Category</label>
+            <label for="mon-category" style="${_labelStyle}">(Optional) Category</label>
             <input type="text" id="mon-category" placeholder="Production" style="${_inputStyle}">
             <p style="${_hintStyle}">Assign a Category for this monitor so it will be automatically grouped in your Status Pages.</p>
         </div>
@@ -3456,12 +3621,12 @@ function getAdvancedFieldsHTML(type) {
         return '';
     }
 
-    let html = '<div style="border-top:1px solid #2d343d; padding-top:14px; margin-top:4px;">';
-    html += '<h4 style="font-size:0.9rem; color:#44b6ae; margin:0 0 14px 0; font-weight:600;">Advanced Settings</h4>';
+    let html = '<div style="border-top:1px solid rgba(148, 163, 184, 0.18); padding-top:14px; margin-top:4px;">';
+    html += '<h4 style="font-size:0.9rem; color:#2fd6c0; margin:0 0 14px 0; font-weight:600;">Advanced Settings</h4>';
 
     html += `
         <div class="form-group" style="${_groupStyle}">
-            <label style="${_labelStyle}">Timeout</label>
+            <label for="mon-timeout" style="${_labelStyle}">Timeout</label>
             <select id="mon-timeout" style="${_inputStyle}">
                 <option value="1">1 second</option>
                 <option value="2">2 seconds</option>
@@ -3484,6 +3649,7 @@ function toggleAdvancedSettings() {
     if (settings) {
         const isVisible = settings.style.display !== 'none';
         settings.style.display = isVisible ? 'none' : 'block';
+        document.querySelector('.advanced-settings-toggle')?.setAttribute('aria-expanded', isVisible ? 'false' : 'true');
         if (icon) {
             icon.className = isVisible ? 'fas fa-chevron-down' : 'fas fa-chevron-up';
         }
@@ -3752,14 +3918,14 @@ async function showHeartbeatPingUrl(id, variant = 'url') {
             <div class="modal-body">
                 <p class="mb-3 text-muted">Use one of these options in your cron/app task:</p>
                 <div class="form-group mb-3">
-                    <label class="form-label">Command Type</label>
-                    <select class="form-control" onchange="showHeartbeatPingUrl('${id}', this.value)">
+                    <label class="form-label" for="heartbeat-command-variant">Command Type</label>
+                    <select class="form-control" id="heartbeat-command-variant" onchange="showHeartbeatPingUrl('${id}', this.value)">
                         <option value="url" ${selectedVariant === 'url' ? 'selected' : ''}>Direct URL</option>
                         <option value="curl" ${selectedVariant === 'curl' ? 'selected' : ''}>cURL</option>
                         <option value="wget" ${selectedVariant === 'wget' ? 'selected' : ''}>wget</option>
                     </select>
                 </div>
-                <label class="form-label">${variantLabel}</label>
+                <label class="form-label" for="heartbeat-command-output">${variantLabel}</label>
                 <textarea id="heartbeat-command-output" readonly style="width:100%; min-height:100px; background: var(--bg-main); padding: 0.85rem; border-radius: var(--radius-md); font-family: monospace; border: 1px solid var(--border-color); color: var(--text-primary); resize: vertical;">${escapeHtml(commandValue)}</textarea>
                 <div style="display:flex; justify-content:flex-end; margin-top:8px;">
                     <button class="btn btn-secondary btn-small" onclick="copyTextFromElement('heartbeat-command-output', 'Heartbeat command copied')">
@@ -3879,7 +4045,7 @@ async function showServerAgentCommandCenter(id, mode = 'install', platform = 'li
                             <input type="checkbox" id="agent-opt-monitor-services" ${options.monitor_services ? 'checked' : ''} onchange="showServerAgentCommandCenter('${id}', '${modeValue}', '${platformValue}')">
                             Monitor services
                         </label>
-                        <input type="text" id="agent-opt-services" class="agent-command-inline-input" placeholder="ssh,nginx,mysql" value="${escapeHtml(options.services || '')}" ${options.monitor_services ? '' : 'disabled'} onchange="showServerAgentCommandCenter('${id}', '${modeValue}', '${platformValue}')">
+                        <input type="text" id="agent-opt-services" class="agent-command-inline-input" aria-label="Services to monitor" placeholder="ssh,nginx,mysql" value="${escapeHtml(options.services || '')}" ${options.monitor_services ? '' : 'disabled'} onchange="showServerAgentCommandCenter('${id}', '${modeValue}', '${platformValue}')">
                         <label class="agent-command-option">
                             <input type="checkbox" id="agent-opt-monitor-raid" ${options.monitor_raid ? 'checked' : ''} onchange="showServerAgentCommandCenter('${id}', '${modeValue}', '${platformValue}')">
                             Monitor software RAID / ZFS pools
@@ -3896,11 +4062,11 @@ async function showServerAgentCommandCenter(id, mode = 'install', platform = 'li
                             <input type="checkbox" id="agent-opt-overwrite-ports" ${options.overwrite_ports ? 'checked' : ''} onchange="showServerAgentCommandCenter('${id}', '${modeValue}', '${platformValue}')">
                             Overwrite monitored ports
                         </label>
-                        <input type="text" id="agent-opt-ports" class="agent-command-inline-input" placeholder="80,443" value="${escapeHtml(options.ports || '')}" ${options.overwrite_ports ? '' : 'disabled'} onchange="showServerAgentCommandCenter('${id}', '${modeValue}', '${platformValue}')">
+                        <input type="text" id="agent-opt-ports" class="agent-command-inline-input" aria-label="Ports to monitor" placeholder="80,443" value="${escapeHtml(options.ports || '')}" ${options.overwrite_ports ? '' : 'disabled'} onchange="showServerAgentCommandCenter('${id}', '${modeValue}', '${platformValue}')">
                     </div>
                 ` : ''}
 
-                <label class="agent-command-label">${commandLabel}</label>
+                <label class="agent-command-label" for="server-agent-command-output">${commandLabel}</label>
                 <textarea id="server-agent-command-output" readonly class="agent-command-output">${escapeHtml(data.command || '')}</textarea>
                 <div class="agent-command-copy-row">
                     <button class="btn btn-secondary btn-small" onclick="copyTextFromElement('server-agent-command-output', 'Agent command copied')">
@@ -4021,7 +4187,7 @@ function updateReportSummary(period) {
     }
 
     if (reportUptimeEl) {
-        const newText = uptimePercent !== null ? `${uptimePercent.toFixed(4)}%` : '--';
+        const newText = uptimePercent !== null ? (formatUptimePercent(uptimePercent) || '--') : '--';
         if (reportUptimeEl.textContent !== newText) {
             reportUptimeEl.textContent = newText;
             reportUptimeEl.classList.remove('value-updated');
@@ -4106,8 +4272,8 @@ async function updateUptimeChart(period) {
             datasets: [{
                 label: chartType === 'daily' ? 'Daily Uptime %' : chartType === 'weekly' ? 'Weekly Uptime %' : 'Monthly Uptime %',
                 data,
-                borderColor: '#44b6ae',
-                backgroundColor: 'rgba(68, 182, 174, 0.1)',
+                borderColor: '#2fd6c0',
+                backgroundColor: 'rgba(47, 214, 192, 0.1)',
                 fill: true,
                 tension: 0.4,
                 pointRadius: 3,
@@ -4121,10 +4287,10 @@ async function updateUptimeChart(period) {
             plugins: {
                 legend: { display: false },
                 tooltip: {
-                    backgroundColor: '#1e2a38',
-                    titleColor: '#fff',
-                    bodyColor: '#c5d0de',
-                    borderColor: '#2d3a4a',
+                    backgroundColor: '#11161d',
+                    titleColor: '#e8edf4',
+                    bodyColor: '#9fadc0',
+                    borderColor: '#232d3a',
                     borderWidth: 1,
                     padding: 10,
                     callbacks: {
@@ -4134,15 +4300,15 @@ async function updateUptimeChart(period) {
             },
             scales: {
                 x: {
-                    grid: { color: 'rgba(45, 58, 74, 0.3)', drawBorder: false },
-                    ticks: { color: '#889097', font: { size: 11 } }
+                    grid: { color: 'rgba(35, 45, 58, 0.3)', drawBorder: false },
+                    ticks: { color: '#68778a', font: { size: 11 } }
                 },
                 y: {
                     min: 0,
                     max: 100,
-                    grid: { color: 'rgba(45, 58, 74, 0.3)', drawBorder: false },
+                    grid: { color: 'rgba(35, 45, 58, 0.3)', drawBorder: false },
                     ticks: {
-                        color: '#889097',
+                        color: '#68778a',
                         font: { size: 11 },
                         callback: (value) => `${value}%`
                     }
@@ -4184,8 +4350,8 @@ function updateResponseChart(period) {
             datasets: [{
                 label: 'Response Time (ms)',
                 data,
-                backgroundColor: 'rgba(68, 182, 174, 0.6)',
-                borderColor: '#44b6ae',
+                backgroundColor: 'rgba(47, 214, 192, 0.6)',
+                borderColor: '#2fd6c0',
                 borderWidth: 1,
                 borderRadius: 3
             }]
@@ -4196,10 +4362,10 @@ function updateResponseChart(period) {
             plugins: {
                 legend: { display: false },
                 tooltip: {
-                    backgroundColor: '#1e2a38',
-                    titleColor: '#fff',
-                    bodyColor: '#c5d0de',
-                    borderColor: '#2d3a4a',
+                    backgroundColor: '#11161d',
+                    titleColor: '#e8edf4',
+                    bodyColor: '#9fadc0',
+                    borderColor: '#232d3a',
                     borderWidth: 1,
                     padding: 10,
                     callbacks: {
@@ -4210,13 +4376,13 @@ function updateResponseChart(period) {
             scales: {
                 x: {
                     grid: { display: false },
-                    ticks: { color: '#889097', font: { size: 11 } }
+                    ticks: { color: '#68778a', font: { size: 11 } }
                 },
                 y: {
                     beginAtZero: true,
-                    grid: { color: 'rgba(45, 58, 74, 0.3)', drawBorder: false },
+                    grid: { color: 'rgba(35, 45, 58, 0.3)', drawBorder: false },
                     ticks: {
-                        color: '#889097',
+                        color: '#68778a',
                         font: { size: 11 },
                         callback: (value) => `${value}ms`
                     }
@@ -4650,82 +4816,74 @@ function changePage(type, page) {
 }
 
 function changePerPage(type, perPage) {
-    state.pagination[type].perPage = parseInt(perPage);
+    const parsed = parseInt(perPage, 10);
+    state.pagination[type].perPage = Number.isFinite(parsed) && parsed > 0 ? parsed : 20;
     state.pagination[type].page = 1;
     refreshCurrentView();
 }
 
 function getPaginatedData(data, type) {
-    const { page, perPage } = state.pagination[type];
+    const pagination = state.pagination[type] || { page: 1, perPage: 20, total: 0, totalPages: 1 };
+    const perPage = Math.max(1, parseInt(pagination.perPage, 10) || 20);
+    const total = Array.isArray(data) ? data.length : 0;
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    const page = Math.min(Math.max(1, parseInt(pagination.page, 10) || 1), totalPages);
     const start = (page - 1) * perPage;
     const end = start + perPage;
 
-    state.pagination[type].total = data.length;
+    state.pagination[type] = { ...pagination, page, perPage, total, totalPages };
 
     return {
-        data: data.slice(start, end),
-        totalPages: Math.ceil(data.length / perPage),
+        data: (Array.isArray(data) ? data : []).slice(start, end),
+        totalPages,
         currentPage: page,
-        total: data.length,
-        start: start + 1,
-        end: Math.min(end, data.length)
+        total,
+        start: total === 0 ? 0 : start + 1,
+        end: Math.min(end, total)
     };
 }
 
 function renderPagination(type, containerId) {
+    const pagination = state.pagination[type];
+    if (!pagination) return;
+
+    const totalPages = Math.max(1, pagination.totalPages || Math.ceil((pagination.total || 0) / pagination.perPage) || 1);
+    const page = Math.min(Math.max(1, pagination.page || 1), totalPages);
+    const total = pagination.total || 0;
+    state.pagination[type].page = page;
+    state.pagination[type].totalPages = totalPages;
+
+    [`${type}-page-input`, `${type}-page-input-top`].forEach((id) => {
+        const input = document.getElementById(id);
+        if (!input) return;
+        if (document.activeElement !== input) input.value = String(page);
+        input.max = String(totalPages);
+        input.disabled = totalPages <= 1;
+    });
+
+    [`${type}-total-pages`, `${type}-total-pages-top`].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = String(totalPages);
+    });
+
+    const totalLabel = document.getElementById(`${type}-total`);
+    if (totalLabel) {
+        totalLabel.innerHTML = `Total found:&nbsp;<strong>${total}</strong>`;
+    }
+
+    document.querySelectorAll(`select[name="${type}-per-page"]`).forEach((select) => {
+        select.value = String(pagination.perPage);
+    });
+
+    document.querySelectorAll(`button[onclick*="paginationAction('${type}'"]`).forEach((button) => {
+        const action = button.getAttribute('onclick')?.match(/'(first|prev|next|last)'/)?.[1];
+        if (!action) return;
+        const isBackward = action === 'first' || action === 'prev';
+        button.disabled = isBackward ? page <= 1 : page >= totalPages;
+    });
+
     const container = document.getElementById(containerId);
-    if (!container) return;
-
-    const { page, perPage, total } = state.pagination[type];
-    const totalPages = Math.ceil(total / perPage);
-
-    if (totalPages <= 1) {
-        container.innerHTML = '';
-        return;
-    }
-
-    let html = `
-        <div class="pagination-container">
-            <div class="pagination-info">
-                Showing <strong>${(page - 1) * perPage + 1}</strong> to <strong>${Math.min(page * perPage, total)}</strong> of <strong>${total}</strong>
-            </div>
-            <div class="pagination">
-                <button class="pagination-btn" onclick="changePage('${type}', ${page - 1})" ${page === 1 ? 'disabled' : ''}>
-                    <i class="fas fa-chevron-left"></i>
-                </button>
-    `;
-
-    const maxVisiblePages = 5;
-    let startPage = Math.max(1, page - Math.floor(maxVisiblePages / 2));
-    let endPage = Math.min(totalPages, startPage + maxVisiblePages - 1);
-
-    if (startPage > 1) {
-        html += `<button class="pagination-btn" onclick="changePage('${type}', 1)">1</button>`;
-        if (startPage > 2) {
-            html += `<span class="pagination-ellipsis">...</span>`;
-        }
-    }
-
-    for (let i = startPage; i <= endPage; i++) {
-        html += `<button class="pagination-btn ${i === page ? 'active' : ''}" onclick="changePage('${type}', ${i})">${i}</button>`;
-    }
-
-    if (endPage < totalPages) {
-        if (endPage < totalPages - 1) {
-            html += `<span class="pagination-ellipsis">...</span>`;
-        }
-        html += `<button class="pagination-btn" onclick="changePage('${type}', ${totalPages})">${totalPages}</button>`;
-    }
-
-    html += `
-                <button class="pagination-btn" onclick="changePage('${type}', ${page + 1})" ${page === totalPages ? 'disabled' : ''}>
-                    <i class="fas fa-chevron-right"></i>
-                </button>
-            </div>
-        </div>
-    `;
-
-    container.innerHTML = html;
+    if (container) container.classList.toggle('single-page', totalPages <= 1);
 }
 
 async function setVisibility(type, monitorId, isPublic) {
@@ -4838,6 +4996,9 @@ function closeAllDropdowns() {
         menu.classList.remove('show');
         menu.style.display = 'none';
     });
+    document.querySelectorAll('.status-dropdown-btn[aria-expanded="true"]').forEach(button => {
+        button.setAttribute('aria-expanded', 'false');
+    });
 }
 
 function toggleStatusDropdown(event, buttonEl) {
@@ -4869,7 +5030,19 @@ function toggleStatusDropdown(event, buttonEl) {
             dropdown.style.marginBottom = '0';
         }
         dropdown.style.display = 'block';
+        const dropdownWidth = dropdown.offsetWidth || 280;
+        const containerRect = container.getBoundingClientRect();
+        let horizontalOffset = 0;
+        if (containerRect.left + dropdownWidth + 8 > window.innerWidth) {
+            horizontalOffset = window.innerWidth - dropdownWidth - containerRect.left - 8;
+        }
+        if (containerRect.left + horizontalOffset < 8) {
+            horizontalOffset = 8 - containerRect.left;
+        }
+        dropdown.style.left = `${horizontalOffset}px`;
+        dropdown.style.right = 'auto';
         dropdown.classList.add('show');
+        buttonEl.setAttribute('aria-expanded', 'true');
         dropdown.onclick = (e) => e.stopPropagation();
     }
 }
@@ -4878,4 +5051,8 @@ document.addEventListener('click', (e) => {
     if (e.target.closest('.status-dropdown') ||
         e.target.closest('.dropdown-toggle') || e.target.closest('.dropdown-menu')) return;
     closeAllDropdowns();
+});
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAllDropdowns();
 });

@@ -1,540 +1,259 @@
 <div align="center">
-  <img src="frontend/static/images/favicon-circle.png" alt="Statrix Logo" width="130" height="130" />
+  <img src="frontend/static/images/favicon-circle.png" alt="Statrix logo" width="104" height="104" />
 
-# Statrix
+  <h1>Statrix</h1>
 
-**Self-hosted uptime monitoring, server telemetry & incident management system.**
+  <p><strong>Self-hosted uptime monitoring, server telemetry, and incident management system.</strong></p>
 
-[![Python 3.13+](https://img.shields.io/badge/Python-3.13%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Redis](https://img.shields.io/badge/Redis-DC382D?logo=redis&logoColor=white)](https://redis.io/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+  <p>
+    <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.13%2B-3776AB?logo=python&logoColor=white" alt="Python 3.13+" /></a>
+    <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI" /></a>
+    <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL" /></a>
+    <a href="https://redis.io/"><img src="https://img.shields.io/badge/Redis-DC382D?logo=redis&logoColor=white" alt="Redis" /></a>
+    <a href="https://opensource.org/license/mit"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="MIT license" /></a>
+  </p>
 
-[![Deploy to Koyeb](https://www.koyeb.com/static/images/deploy/button.svg)](https://app.koyeb.com/deploy?name=statrix&type=git&repository=github.com/irisXDR/Statrix&branch=master&builder=dockerfile&dockerfile=Dockerfile&ports=8000:http)
-
-[Live Demo](https://status.chiheisen.de)
-
+  <p>
+    <a href="https://app.koyeb.com/deploy?name=statrix&type=git&repository=github.com/irisXDR/Statrix&branch=master&builder=dockerfile&dockerfile=Dockerfile&ports=8000:http"><img src="https://www.koyeb.com/static/images/deploy/button.svg" alt="Deploy to Koyeb" /></a><br/>
+    <a href="https://status.chiheisen.de"><strong>Live demo</strong></a>
+  </p>
 </div>
 
-> ⚠️ **Early Stage:** This project is under active development and may contain bugs. If you find any, please [open an issue](https://github.com/irisXDR/Statrix/issues).
+> Statrix is still being actively developed. If something breaks or behaves oddly, please [open an issue](https://github.com/irisXDR/Statrix/issues).
 
 ---
 
-## 📋 Table of Contents
+## What it does
 
-- [✨ Why Statrix](#-why-statrix)
-- [🚀 Features](#-features)
-- [📸 Screenshots](#-screenshots)
-- [🏗️ Architecture](#️-architecture)
-- [📦 Prerequisites](#-prerequisites)
-- [⚡ Quick Start (Local)](#-quick-start-local)
-- [🐳 Quick Start (Docker)](#-quick-start-docker)
-- [☁️ Koyeb Deployment](#️-koyeb-deployment)
-- [🔧 Environment Variables](#-environment-variables)
-- [📧 Email Alerts (Gmail SMTP)](#-email-alerts-gmail-smtp)
-- [🖥️ Server Agent Setup](#️-server-agent-setup)
-- [✅ Post-Deployment Checklist](#-post-deployment-checklist)
-- [🔍 Troubleshooting](#-troubleshooting)
-- [📄 License](#-license)
+Statrix is for the case where you want your own status page without handing the whole job to a hosted monitoring service. It watches websites, cron jobs, and servers, then gives you a public status page and a small admin dashboard to manage everything.
 
----
+It keeps the data in your own PostgreSQL database. Redis is used for the faster paths, but PostgreSQL remains the source of truth.
 
-## ✨ Why Statrix
+### A few things it can do
 
-Statrix is built for developers and teams that want **full control** over uptime monitoring — without SaaS lock-in, recurring subscriptions, or third-party data dependencies.
+- Check HTTP/HTTPS endpoints and track response time
+- Watch cron jobs through heartbeat ping URLs
+- Collect CPU, RAM, disk, load, and network metrics from server agents
+- Show uptime for the last 24 hours, 7 days, 30 days, year, and total lifetime
+- Publish a clean public status page with incidents and maintenance notices
+- Send downtime and recovery emails through SMTP
+- Group monitors by category and control whether they are public or private
+- Generate install commands for Linux, macOS, and Windows server agents
 
-- 🔒 **Own your data** — everything lives in your own PostgreSQL database
-- 🌐 **Multi-type monitoring** — websites, cron/heartbeat jobs, and server agents
-- 📧 **Email alerts** — downtime and recovery notifications via SMTP
-- 📊 **Public status page** — clean, professional, auto-refreshing status page for your users
-- 🛡️ **Incident management** — create, track, and resolve incidents with built-in templates
-- 🔧 **Maintenance windows** — schedule maintenance to suppress false alerts
-- 🏷️ **Monitor categories** — organize monitors into logical groups
-- 🔐 **Single admin** — simple, secure JWT-based authentication
+The goal is not to copy every feature of a large monitoring platform. It is to cover the useful parts in a way that stays understandable and self-hostable.
 
 ---
 
-## 🚀 Features
+## Screenshots
 
-### 🌐 Monitor Types
+### Public status page
 
-| Type | Description | How It Works |
-|------|-------------|--------------|
-| **Website Monitor** | HTTP/HTTPS health checks | Statrix probes your URL at configurable intervals and records response time, status code, and availability |
-| **Heartbeat (Cronjob)** | Ping-based liveness checks | Your app calls a generated Statrix URL on schedule — if the ping stops, Statrix flags it as down |
-| **Heartbeat (Server Agent)** | OS-level telemetry | Lightweight agents on Linux, macOS, or Windows report CPU, RAM, disk, and network metrics |
+<img src="frontend/static/images/status.png" alt="Statrix public status page" width="94%" />
 
-### 📊 Status Page & Incidents
+### Monitor report
 
-- 🟢 Real-time public status page with overall health indicator
-- 📈 30-segment uptime timeline visualization (~3 days per segment)
-- 🔔 Active incident banners with full lifecycle tracking (open → resolved)
-- 📝 Pre-built incident templates (Major Outage, Partial Outage, Degraded Performance, Scheduled Maintenance, Security Investigation)
-- 👁️ Visibility controls — hide resolved incidents from the public page
-- 🏷️ Monitor grouping by custom categories
+<img src="frontend/static/images/report.png" alt="Statrix monitor report with server telemetry" width="94%" />
 
-### 📡 Monitoring Capabilities
+### Admin dashboard
 
-- ⏱️ Response time tracking and uptime percentage calculation
-- ⏸️ Pause/resume individual monitors
-- 🔓 Public/private monitor toggles
+<img src="frontend/static/images/dash.png" alt="Statrix admin dashboard" width="94%" />
 
-### 🔔 Notification System
+### Admin sign-in
 
-- 📧 SMTP-based downtime and recovery emails
-- 🎯 Per-monitor notification toggles
-
-### ⚙️ Operations
-
-- 🧠 Redis cache layer for fast reads with automatic in-memory fallback
-- 🔄 Background monitor loops via APScheduler
-- 🔐 Leader election lock for safe multi-instance deployments
-- 📊 System resource dashboard
+<img src="frontend/static/images/login.png" alt="Statrix admin sign-in page" width="94%" />
 
 ---
 
-## 📸 Screenshots
+## How it is put together
 
-<div align="center">
+The project is intentionally simple:
 
-### 🔐 Login
+- **FastAPI** serves the API and the static frontend.
+- **PostgreSQL** stores monitors, checks, incidents, and telemetry.
+- **Redis** handles cache data, status summaries, and coordination.
+- **APScheduler** runs monitor checks and compression jobs in the background.
+- **Server agents** post host metrics back to the same application.
 
-<img src="frontend/static/images/login.png" alt="Statrix Login Page" width="90%" />
-
-<br/><br/>
-
-### 📊 Dashboard
-
-<img src="frontend/static/images/dash.png" alt="Statrix Admin Dashboard" width="90%" />
-
-<br/><br/>
-
-### 🌐 Public Status Page
-
-<img src="frontend/static/images/status.png" alt="Statrix Public Status Page" width="90%" />
-
-<br/><br/>
-
-### 📈 Detailed Monitor Report
-
-<img src="frontend/static/images/report.png" alt="Statrix Monitor Report" width="90%" />
-
-<br/><br/>
-
-### 📧 Email Alerts
-
-<img src="frontend/static/images/email.png" alt="Statrix Email Alerts" width="90%" />
-
-</div>
+There is no separate frontend build step. The UI is plain HTML, CSS, and JavaScript inside `frontend/`.
 
 ---
 
-## 🏗️ Architecture
+## Running it locally
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                    Statrix Instance                     │
-│                                                         │
-│  ┌──────────┐  ┌──────────────┐  ┌───────────────────┐  │
-│  │ FastAPI  │  │  Background  │  │   Static Frontend │  │
-│  │ REST API │  │  Monitor     │  │   (Vanilla JS)    │  │
-│  │          │  │  Loop        │  │                   │  │
-│  └─────┬────┘  └───────┬──────┘  └───────────────────┘  │
-│        │               │                                │
-│  ┌─────▼───────────────▼─────┐                          │
-│  │     Redis Cache Layer     │  ◄── Fast reads + state  │
-│  │   (in-memory fallback)    │                          │
-│  └───────────┬───────────────┘                          │
-│              │                                          │
-│  ┌───────────▼───────────────┐                          │
-│  │     PostgreSQL (asyncpg)  │  ◄── Source of truth     │
-│  └───────────────────────────┘                          │
-└─────────────────────────────────────────────────────────┘
-         ▲                    ▲
-         │                    │
-    Server Agents        Heartbeat Pings
-  (Linux/macOS/Win)      (Cronjob URLs)
-```
-
-**Key components:**
-
-- **`backend/`** — FastAPI application serving REST APIs and static frontend
-- **PostgreSQL** — persistent storage and source of truth
-- **Redis** — cache layer for fast reads, shared state, and leader election
-- **APScheduler** — background loops for monitor checks and notifications
-- **Server agents** — OS-level scripts posting telemetry to `/v2/` (Linux/macOS) or `/win/` (Windows)
-
----
-
-## 📦 Prerequisites
-
-| Requirement | Details |
-|-------------|---------|
-| 🐍 **Python** | `3.13+` (for local development) |
-| 🐘 **PostgreSQL** | Supabase, Neon, or self-hosted |
-| 🔴 **Redis** | Recommended for production (Aiven Valkey, Upstash, or self-hosted) |
-| 📧 **SMTP Account** | Optional but recommended for alerts |
-
----
-
-## ⚡ Quick Start (Local)
+You need Python 3.13+, PostgreSQL, and preferably Redis.
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/irisXDR/Statrix.git
 cd Statrix
 
-# 2. Create your environment file
 cp .env.example .env
-# Edit .env with your real values (see Environment Variables below)
+# Fill in the required values in .env
 
-# 3. Install dependencies
 pip install -r requirements.txt
-
-# 4. Start the application
 uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
 
-Once running, open:
+Then open:
 
-| Page | URL |
-|------|-----|
-| 📊 Public status page | `http://localhost:8000/` |
-| 🔐 Admin dashboard | `http://localhost:8000/edit` |
-| 💚 Health check | `http://localhost:8000/health` |
-
----
-
-## 🐳 Quick Start (Docker)
-
-```bash
-# Build the image
-docker build -t statrix .
-
-# Run with your environment file
-docker run --name statrix -p 8000:8000 --env-file .env statrix
-```
-
----
-
-## ☁️ Koyeb Deployment
-
-### Option A: One-Click Deploy ⚡
-
-Click the **Deploy to Koyeb** button at the top of this README.
-
-### Option B: Manual Setup
-
-1. Create a new Koyeb App and link your Statrix repository.
-2. Select branch `master`.
-3. Build method: **Dockerfile**.
-4. Port: **8000** (HTTP).
-5. Health check path: `/health`.
-6. Scaling: start with `min=1`, `max=1` and `WEB_CONCURRENCY=1`.
-7. Add environment variables from the tables below.
-8. Deploy and verify `/health` returns healthy.
-
-> 💡 **Tips:**
-> - `koyeb.yaml` is included and pre-maps required environment variables.
-> - If using Upstash Redis, provide a TLS URL (`rediss://...`).
-> - When `CACHE_FAIL_FAST=true`, API endpoints return `503` if cache is unhealthy — this is by design.
-
----
-
-## 🔧 Environment Variables
-
-Use [`.env.example`](.env.example) as your baseline. All variables are aligned with [`backend/config.py`](backend/config.py) and [`koyeb.yaml`](koyeb.yaml).
-
-### 🔑 Required Core
-
-| Variable | Required | Default | Description |
-|----------|:--------:|---------|-------------|
-| `DATABASE_URL` | ✅ | — | PostgreSQL connection string (`postgresql://...`) |
-| `JWT_SECRET_KEY` | ✅ | — | Secret key for JWT token signing |
-| `OWNER_EMAIL` | ✅ | — | Admin account email (created on first startup) |
-| `OWNER_PASSWORD` | ✅ | — | Admin account password (created on first startup) |
-| `APP_URL` | ✅ (prod) | `http://localhost:8000` | Public base URL for generated links and notifications and receiving information from heartbeat monitors |
+- Public status page: <http://localhost:8000/>
+- Admin login: <http://localhost:8000/edit>
+- Health check: <http://localhost:8000/health>
 
 <details>
-<summary>🔑 <b>Generate secrets from the command line</b></summary>
+<summary><strong>Docker quick start</strong></summary>
 
 ```bash
-# Generate JWT secret key
-python -c "import secrets; print(secrets.token_urlsafe(32))"
+docker build -t statrix .
+docker run --name statrix -p 8000:8000 --env-file .env statrix
 ```
 
 </details>
 
-### 🏷️ Application & Auth
+---
 
-| Variable | Required | Default | Description |
-|----------|:--------:|---------|-------------|
-| `OWNER_NAME` | ❌ | *(empty)* | Display name for admin user |
-| `APP_NAME` | ❌ | `Statrix` | Application name shown in UI |
-| `COMPANY_NAME` | ❌ | `Statrix` | Company name for branding |
-| `JWT_ALGORITHM` | ❌ | `HS256` | JWT signing algorithm |
-| `JWT_EXPIRE_HOURS` | ❌ | `168` | Token expiration (7 days) |
-| `CORS_ORIGINS` | ❌ | `["http://localhost:8000","http://127.0.0.1:8000"]` | Allowed CORS origins (JSON array) |
-| `STATUS_PAGE_TITLE` | ❌ | `Statrix Status` | Public status page title (browser tab & heading) |
-| `STATUS_LOGO` | ❌ | *(empty)* | Custom HTTPS logo URL for status page |
+## Configuration
 
-### 📧 Notifications (SMTP)
+The full list of supported settings lives in [`.env.example`](.env.example). These are the ones you must sort out first:
 
-| Variable | Required | Default | Description |
-|----------|:--------:|---------|-------------|
-| `SMTP_SERVER` | ❌ | `smtp.gmail.com` | SMTP host |
-| `SMTP_PORT` | ❌ | `587` | SMTP TLS port |
-| `SMTP_USER` | ⚠️ | *(empty)* | SMTP login username (required for alerts) |
-| `SMTP_PASS` | ⚠️ | *(empty)* | SMTP password or App Password (required for alerts) |
-| `SMTP_FROM` | ❌ | *(empty)* | Sender address (falls back to `SMTP_USER`) |
-| `NOTIFICATION_EMAIL` | ⚠️ | *(empty)* | Target email for alerts (required for alerts) |
+| Variable | Why it is needed |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string |
+| `JWT_SECRET_KEY` | Signs admin login tokens |
+| `OWNER_EMAIL` | Email for the initial admin account |
+| `OWNER_PASSWORD` | Password for the initial admin account |
+| `APP_URL` | Public URL used in generated links and agent commands |
+| `REDIS_URL` | Required when `CACHE_BACKEND=redis` |
 
-### 🧠 Cache & Runtime
+<details>
+<summary><strong>Configuration notes and small-instance tuning</strong></summary>
 
-| Variable | Required | Default | Description |
-|----------|:--------:|---------|-------------|
-| `CACHE_BACKEND` | ❌ | `redis` | Cache backend (`redis` or `inmemory`) |
-| `REDIS_URL` | ⚠️ | *(empty)* | Redis connection string (required when `CACHE_BACKEND=redis`) |
-| `CACHE_FAIL_FAST` | ❌ | `true` | Return 503 when cache is unhealthy |
-| `CACHE_WARMUP_FULL` | ❌ | `true` | Preload cache from DB at startup |
-| `CACHE_KEY_PREFIX` | ❌ | `statrix:v1` | Redis key namespace |
-| `CACHE_WARMUP_BATCH_SIZE` | ❌ | `500` | Warmup pipeline batch size |
-| `MONITOR_LEADER_LOCK_ENABLED` | ❌ | `true` | Prevent duplicate sweeps in multi-worker setups |
-| `MONITOR_LEADER_LOCK_TTL_SECONDS` | ❌ | `90` | Redis leader lock TTL |
-| `LOG_LEVEL` | ❌ | `INFO` | Application log level |
-| `UVICORN_ACCESS_LOG` | ❌ | `false` | Enable uvicorn HTTP access logging |
-| `PG_POOL_MIN_SIZE` | ❌ | `2` | PostgreSQL connection pool minimum |
-| `PG_POOL_MAX_SIZE` | ❌ | `5` | PostgreSQL connection pool maximum |
-| `DATA_RETENTION_DAYS` | ❌ | `7` | Days of minute-level data to retain |
-| `DATA_COMPRESSION_HOUR_UTC` | ❌ | `2` | UTC hour for daily data compression |
-| `WEB_CONCURRENCY` | ❌ | `1` | Keep at `1` until leader-lock is validated |
-| `PUBLIC_STATUS_CACHE_TTL_SECONDS` | ❌ | `10` | Live status payload TTL for Redis/local fallback cache |
-| `STATUS_SUMMARY_ENABLED` | ❌ | `true` | Enable hybrid Redis + in-memory summary path for main public status |
-| `STATUS_SUMMARY_WARMUP_DELAY_SECONDS` | ❌ | `90` | Delayed startup warmup for in-memory summary build from PostgreSQL |
-| `STATUS_SUMMARY_COLD_WAIT_SECONDS` | ❌ | `5` | Max wait for first request while summary warmup runs |
-| `STATUS_SUMMARY_FLUSH_INTERVAL_SECONDS` | ❌ | `10` | Today-only summary flush cadence |
-| `STATUS_SUMMARY_MAX_TIMELINE_SEGMENTS` | ❌ | `32` | Max current-day transition segments retained per monitor |
-| `STATUS_SUMMARY_PARTIAL_DOWNTIME_MINUTES` | ❌ | `15.0` | Threshold between partial and full down day states |
-| `STATUS_SUMMARY_REDIS_PREFIX` | ❌ | `status:summary:v1` | Redis key prefix for persistent summary keys |
+Generate a suitable JWT secret with:
 
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+For small instances, keep the deployment single-worker:
+
+```env
+WEB_CONCURRENCY=1
+UPTIME_PROBE_CONCURRENCY=5
+```
+
+`UPTIME_PROBE_CONCURRENCY` controls how many website probes run at once. Lower it if the instance is CPU constrained; raise it if monitor sweeps take too long.
+
+</details>
 
 ---
 
-## 📧 Email Alerts (Gmail SMTP)
+## Deploying to Koyeb
 
-Statrix supports email notifications for downtime and recovery using **Gmail SMTP** — no paid email APIs required.
+The easiest route is the **Deploy to Koyeb** button above.
 
-| | |
-|---|---|
-| ✅ Free | ✅ Reliable for monitoring alerts |
-| ✅ Easy to migrate later | ❌ Not suitable for bulk/marketing email |
+<details>
+<summary><strong>Manual Koyeb setup</strong></summary>
 
-> ⚠️ Gmail may show `via gmail.com` in some clients. This is expected for Gmail SMTP.
+1. Create a Koyeb app from this repository.
+2. Choose the `master` branch and Dockerfile deployment.
+3. Expose port `8000`.
+4. Set `/health` as the health-check path.
+5. Add the environment variables from `.env.example`.
+6. Start with one instance.
 
-### 📋 Overview
+The included [`koyeb.yaml`](koyeb.yaml) matches the intended single-instance setup.
 
-| Setting | Value |
-|---------|-------|
-| **From address** | `alerts@your-domain.tld` |
-| **SMTP provider** | Gmail (`smtp.gmail.com`) |
-| **Authentication** | App Password (requires 2-Step Verification) |
+</details>
 
-### 1️⃣ Prerequisites
+---
 
-- A dedicated Gmail account (e.g. `statrix.alerts@gmail.com`)
-- 2-Step Verification enabled on that Google account
-- Access to your DNS provider (Cloudflare, Namecheap, etc.)
+## Server agents
 
-### 2️⃣ Configure "Send Mail As" in Gmail
+Server agents are what make the CPU, memory, disk, and network charts work.
 
-1. Sign in to the Gmail account.
-2. Go to **Settings → See all settings → Accounts and Import**.
-3. Under **Send mail as**, select **Add another email address**.
-4. Configure:
-   - **Name:** `Statrix Alerts`
-   - **Email:** `alerts@your-domain.tld`
-   - **Treat as alias:** unchecked
+<details>
+<summary><strong>Agent setup flow</strong></summary>
 
-### 3️⃣ SMTP Configuration
+1. Create a **Heartbeat (Server Agent)** monitor in the dashboard.
+2. Copy the generated install command.
+3. Run that command on the machine you want to monitor.
 
-| Setting | Value |
-|---------|-------|
-| **SMTP Server** | `smtp.gmail.com` |
-| **Port** | `587` |
-| **Username** | `statrix.alerts@gmail.com` |
-| **Password** | *Your App Password* |
-| **Security** | TLS |
+The command already contains the right SID and server URL. Platform-specific details are documented in [`shell/README.md`](shell/README.md).
 
-> 🔒 **Important:** Do not use your Gmail account password. Use an [App Password](https://support.google.com/accounts/answer/185833) only.
+</details>
 
-### 4️⃣ Verify Sending Address Ownership
+---
 
-If `alerts@your-domain.tld` has no mailbox, use temporary forwarding for one-time verification:
+## Email alerts
 
-1. Enable email routing at your DNS provider.
-2. Create route: `alerts@your-domain.tld` → `your-personal@gmail.com`.
-3. Add required MX records.
-4. In Gmail, click **Verify**.
-5. Open forwarded verification email and confirm.
+Statrix can send downtime and recovery emails through normal SMTP.
 
-After verification, you can safely remove the temporary forwarding rule and MX records. Gmail keeps the sender verified.
+<details>
+<summary><strong>Gmail SMTP example</strong></summary>
 
-### 5️⃣ DNS Deliverability Records
-
-**SPF** (required):
-
-```
-your-domain.tld  TXT  "v=spf1 include:_spf.google.com ~all"
-```
-
-**DMARC** (recommended):
-
-```
-_dmarc.your-domain.tld  TXT  "v=DMARC1; p=none"
-```
-
-### 6️⃣ Test Your SMTP Setup
-
-```python
-import smtplib
-from email.message import EmailMessage
-from datetime import datetime, timezone
-
-SMTP_SERVER = "smtp.gmail.com"
-SMTP_PORT = 587
-SMTP_USER = "statrix.alerts@gmail.com"
-SMTP_PASS = "APP_PASSWORD"
-
-FROM_EMAIL = "Statrix Alerts <alerts@your-domain.tld>"
-TO_EMAIL = "your-personal@gmail.com"
-
-msg = EmailMessage()
-msg["From"] = FROM_EMAIL
-msg["To"] = TO_EMAIL
-msg["Subject"] = "Statrix SMTP Test Successful"
-msg.set_content(f"""
-This is a test email from Statrix.
-
-Time: {datetime.now(timezone.utc).isoformat()} UTC
-Status: SMTP delivery OK
-""")
-
-with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
-    server.starttls()
-    server.login(SMTP_USER, SMTP_PASS)
-    server.send_message(msg)
-
-print("✅ Email sent successfully")
-```
-
-```bash
-python smtp_test.py
-```
-
-### 7️⃣ Statrix SMTP Environment Example
+Gmail works if you use an App Password:
 
 ```env
 SMTP_SERVER=smtp.gmail.com
 SMTP_PORT=587
-SMTP_USER=statrix.alerts@gmail.com
-SMTP_PASS=APP_PASSWORD
+SMTP_USER=your-account@gmail.com
+SMTP_PASS=your-app-password
 SMTP_FROM=Statrix Alerts <alerts@your-domain.tld>
-NOTIFICATION_EMAIL=your-personal@gmail.com
+NOTIFICATION_EMAIL=you@your-domain.tld
 ```
 
-### 📊 Gmail SMTP Limits
+If you use a custom sender address, verify it in Gmail and set up SPF for the domain. Gmail is fine for operational alerts, but it is not a bulk email service.
 
-- ~100 emails/day on most personal accounts
-- Best suited for uptime and transactional alerts
-- Not recommended for bulk sending
+</details>
 
 ---
 
-## 🖥️ Server Agent Setup
-
-For full cross-platform agent documentation, see [`shell/README.md`](shell/README.md).
-
-### Quick Flow
-
-1. 🖥️ Create a **Server Agent** monitor in the dashboard.
-2. 📋 Copy the generated install command.
-3. ▶️ Run it on the target host (Linux / macOS / Windows).
-
-The dashboard command includes your exact `SID`, endpoint URL, and selected monitoring options — no manual configuration needed.
-
----
-
-## ✅ Post-Deployment Checklist
-
-- [ ] `GET /health` returns `healthy`
-- [ ] Admin login works at `/edit`
-- [ ] Create a test website monitor and force a failure
-- [ ] Confirm downtime email arrives for a real monitor outage
-- [ ] Recover the target and verify recovery email
-- [ ] Confirm status page reflects state changes at `/`
-
----
-
-## 🔍 Troubleshooting
+## When something does not work
 
 <details>
-<summary>💥 <b>App fails at startup</b></summary>
+<summary><strong>The app does not start</strong></summary>
 
-- Verify `DATABASE_URL` and `JWT_SECRET_KEY` are set correctly.
-- Confirm the database is reachable from the runtime environment.
-- Check logs for connection errors.
+Check `DATABASE_URL`, `REDIS_URL`, and the required owner/JWT settings first. Startup logs usually identify which one is wrong.
 
 </details>
 
 <details>
-<summary>🔴 <b>Redis / cache errors</b></summary>
+<summary><strong>The status page returns 503</strong></summary>
 
-- Verify `REDIS_URL` uses `redis://` (plain) or `rediss://` (TLS).
-- When `CACHE_FAIL_FAST=true`, APIs intentionally return `503` if cache is unhealthy.
-- For first deployment, keep `WEB_CONCURRENCY=1`.
-- Statrix falls back to in-memory cache if Redis is unavailable.
+If `CACHE_FAIL_FAST=true`, this usually means Redis is unreachable or unhealthy.
 
 </details>
 
 <details>
-<summary>📧 <b>No email alerts</b></summary>
+<summary><strong>No email arrives</strong></summary>
 
-- Confirm `SMTP_USER`, `SMTP_PASS`, and `NOTIFICATION_EMAIL` are set.
-- Verify you're using a Gmail App Password (not your account password).
-- Validate sender verification when using a custom from-address.
-- Check spam/junk folders.
+Confirm the App Password, recipient address, sender verification, and spam folder.
 
 </details>
 
 <details>
-<summary>🖥️ <b>Agent not reporting</b></summary>
+<summary><strong>An agent stays silent</strong></summary>
 
-- Verify `APP_URL` is correct and reachable from the agent host.
-- Reinstall the agent using the dashboard-generated command.
-- Review [`shell/README.md`](shell/README.md) for agent documentation.
+Confirm that the host can reach `APP_URL`, then reinstall using the command generated by the dashboard.
 
 </details>
 
+<details>
+<summary><strong>Charts are missing</strong></summary>
+
+Check whether the browser or network is blocking the pinned Chart.js CDN script.
+
+</details>
 
 ---
 
-## 💰 Sponsors and Donations
+## Project notes
 
-Open-source is hard! If you enjoy this project and want to support its development, please consider sponsoring or donating!
+Statrix is released under the [MIT License](https://opensource.org/license/mit).
 
-[🧸 Support the Project - 地獄の火の悪魔](https://telegram.me/irisXDR)
-
----
-
-## 📄 License
-
-[MIT](LICENSE)
-
----
+Issues and bug reports are welcome on [GitHub](https://github.com/irisXDR/Statrix/issues). If you find the project useful and want to support it, you can do that [here](https://telegram.me/irisXDR).
 
 <div align="center">
-  <img src="./frontend/static/images/footer.png" />
+  <img src="frontend/static/images/footer.png" alt="" />
   <p>
     <em>Made with ❤️ by <a href="https://telegram.me/irisXDR">irisXDR</a></em><br/>
     <em>Inspired by <a href="https://hetrixtools.com">HetrixTools</a></em>

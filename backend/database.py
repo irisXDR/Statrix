@@ -903,9 +903,11 @@ class Database:
         incoming_rank = priority.get(incoming, -1)
         return incoming if incoming_rank >= existing_rank else existing
 
-    async def write_monitor_minute(self, monitor_id: uuid.UUID, minute: datetime, status: str) -> None:
+    async def write_monitor_minute(self, monitor_id: uuid.UUID, minute: datetime, status: str) -> bool:
+        """Write a minute state. Returns True when the minute already existed unchanged."""
         score = minute.timestamp()
         effective_status = status
+        already_current = False
         if self.cache_enabled and self.cache_service:
             existing_items = await self.cache_service.range_series(
                 "monitor_minutes", str(monitor_id), score, score, limit=1
@@ -914,8 +916,12 @@ class Database:
             if existing_items:
                 for ex in existing_items:
                     if ex.get("minute") == minute:
-                        merged_status = self._merge_minute_status(ex.get("status", ""), status)
+                        existing_status = ex.get("status", "")
+                        merged_status = self._merge_minute_status(existing_status, status)
+                        already_current = existing_status == merged_status
                         break
+            if already_current:
+                return True
             await self.cache_service.update_series_item(
                 "monitor_minutes", str(monitor_id),
                 {"monitor_id": monitor_id, "minute": minute, "status": merged_status},
@@ -938,13 +944,15 @@ class Database:
         except Exception:
             logger.debug("Failed to write monitor minute to DB for monitor_id=%s", monitor_id, exc_info=True)
         self._status_summary_note("note_monitor_minute", monitor_id, minute, effective_status)
+        return False
 
     async def write_monitor_minutes_batch(self, records: list) -> None:
         if not records:
             return
         summary_records: list[tuple[uuid.UUID, datetime, str]] = []
         if self.cache_enabled and self.cache_service:
-            for monitor_id, minute, status in records:
+            async def _merge_and_update_minute(record):
+                monitor_id, minute, status = record
                 score = minute.timestamp()
                 existing_items = await self.cache_service.range_series(
                     "monitor_minutes", str(monitor_id), score, score, limit=1
@@ -960,7 +968,29 @@ class Database:
                     {"monitor_id": monitor_id, "minute": minute, "status": merged_status},
                     score,
                 )
-                summary_records.append((monitor_id, minute, merged_status))
+                return monitor_id, minute, merged_status
+
+            minute_semaphore = asyncio.Semaphore(20)
+            async def _bounded_minute_update(record):
+                async with minute_semaphore:
+                    return await _merge_and_update_minute(record)
+
+            minute_results = await asyncio.gather(
+                *[_bounded_minute_update(record) for record in records],
+                return_exceptions=True,
+            )
+            for record, result in zip(records, minute_results):
+                if isinstance(result, Exception):
+                    monitor_id, minute, status = record
+                    logger.debug(
+                        "Failed to update cached monitor minute monitor_id=%s minute=%s",
+                        monitor_id,
+                        minute,
+                        exc_info=result,
+                    )
+                    summary_records.append((monitor_id, minute, status))
+                else:
+                    summary_records.append(result)
         else:
             summary_records = [(monitor_id, minute, status) for monitor_id, minute, status in records]
         try:
@@ -1103,6 +1133,83 @@ class Database:
             down_since=effective_down_since,
             status_since=effective_status_since,
         )
+
+    async def touch_uptime_monitors_up_batch(
+        self,
+        monitor_ids: list[uuid.UUID],
+        last_checkin_at: datetime,
+    ) -> None:
+        """Batch the common already-up probe path into one SQL round-trip."""
+        unique_ids = list(dict.fromkeys(monitor_ids))
+        if not unique_ids:
+            return
+
+        status_since_map: dict[uuid.UUID, datetime | None] = {}
+        if self.pool:
+            try:
+                async with self.pool.acquire() as conn:
+                    rows = await conn.fetch(
+                        """
+                        UPDATE uptime_monitors AS m
+                           SET status = 'up',
+                               last_checkin_at = $1,
+                               down_since = NULL,
+                               status_since = CASE
+                                    WHEN m.status IS DISTINCT FROM 'up' THEN $1
+                                    ELSE m.status_since
+                                END
+                         WHERE m.id = ANY($2::uuid[])
+                         RETURNING id, status_since
+                        """,
+                        last_checkin_at,
+                        unique_ids,
+                    )
+                    status_since_map = {
+                        row["id"]: row.get("status_since")
+                        for row in rows
+                    }
+            except Exception:
+                logger.exception("Failed to batch-touch %s uptime monitors as up", len(unique_ids))
+
+        if self.cache_enabled and self.cache_service:
+            async def _touch_cache(monitor_id: uuid.UUID) -> None:
+                monitor = await self.cache_service.get_entity("uptime", str(monitor_id))
+                if not monitor:
+                    return
+                was_up = monitor.get("status") == "up"
+                effective_status_since = status_since_map.get(monitor_id)
+                monitor["status"] = "up"
+                monitor["last_checkin_at"] = last_checkin_at
+                monitor["down_since"] = None
+                if effective_status_since is not None:
+                    monitor["status_since"] = effective_status_since
+                elif not was_up or monitor.get("status_since") is None:
+                    monitor["status_since"] = last_checkin_at
+                await self.cache_service.set_entity("uptime", str(monitor_id), monitor)
+
+            touch_semaphore = asyncio.Semaphore(20)
+            async def _bounded_touch_cache(monitor_id):
+                async with touch_semaphore:
+                    return await _touch_cache(monitor_id)
+
+            cache_results = await asyncio.gather(
+                *[_bounded_touch_cache(monitor_id) for monitor_id in unique_ids],
+                return_exceptions=True,
+            )
+            for monitor_id, result in zip(unique_ids, cache_results):
+                if isinstance(result, Exception):
+                    logger.debug("Failed to batch-touch cached uptime monitor %s", monitor_id, exc_info=result)
+
+        for monitor_id in unique_ids:
+            self._status_summary_note(
+                "note_monitor_status",
+                "uptime",
+                monitor_id,
+                "up",
+                last_checkin_at=last_checkin_at,
+                down_since=None,
+                status_since=status_since_map.get(monitor_id) or last_checkin_at,
+            )
 
     async def mark_monitor_down_if_unchanged(
         self,
@@ -2392,6 +2499,104 @@ class Database:
             self._status_summary_note("note_monitor_deleted", monitor_id)
         return success
 
+    async def create_uptime_checks_batch(self, checks: list[dict]) -> list[uuid.UUID]:
+        """Persist probe results with one PG round-trip while updating cache concurrently."""
+        if not checks:
+            return []
+
+        prepared: list[dict] = []
+        fallback_now = utcnow()
+        for check in checks:
+            monitor_id = check.get("monitor_id")
+            if monitor_id is None:
+                continue
+            check_id = check.get("id") or uuid.uuid4()
+            checked_at = check.get("checked_at") or fallback_now
+            prepared.append({
+                "id": check_id,
+                "monitor_id": monitor_id,
+                "status": check.get("status"),
+                "response_time_ms": check.get("response_time_ms"),
+                "status_code": check.get("status_code"),
+                "error_message": check.get("error_message"),
+                "checked_at": checked_at,
+            })
+
+        if not prepared:
+            return []
+
+        if self.cache_enabled and self.cache_service:
+            async def _update_cache_for_check(check_data: dict) -> None:
+                monitor_id = check_data["monitor_id"]
+                checked_at = check_data["checked_at"]
+                cached = await self.cache_service.get_entity("uptime", str(monitor_id))
+                if cached:
+                    cached["last_check_at"] = checked_at
+                    if str(check_data.get("status") or "").lower() == "up":
+                        cached["last_up_at"] = checked_at
+                    normalized_status = self._normalize_uptime_status(check_data.get("status") or "")
+                    prev_status = cached.get("status")
+                    if prev_status != normalized_status:
+                        cached["status"] = normalized_status
+                        cached["status_since"] = checked_at
+                    await self.cache_service.set_entity("uptime", str(monitor_id), cached)
+                await self.cache_service.append_series(
+                    "uptime_checks", str(monitor_id), check_data, checked_at.timestamp(),
+                )
+
+            cache_semaphore = asyncio.Semaphore(20)
+            async def _bounded_cache_update(check_data):
+                async with cache_semaphore:
+                    return await _update_cache_for_check(check_data)
+
+            cache_results = await asyncio.gather(
+                *[_bounded_cache_update(check_data) for check_data in prepared],
+                return_exceptions=True,
+            )
+            for check_data, result in zip(prepared, cache_results):
+                if isinstance(result, Exception):
+                    logger.debug(
+                        "Failed to update cache for uptime check monitor_id=%s",
+                        check_data.get("monitor_id"),
+                        exc_info=result,
+                    )
+
+        for check_data in prepared:
+            self._status_summary_note(
+                "note_uptime_check",
+                check_data["monitor_id"],
+                check_data.get("status"),
+                check_data.get("response_time_ms"),
+                check_data["checked_at"],
+            )
+
+        if not self.pool:
+            return [check_data["id"] for check_data in prepared]
+
+        try:
+            async with self.pool.acquire() as conn:
+                await conn.executemany(
+                    """INSERT INTO uptime_checks
+                       (id, monitor_id, status, response_time_ms, status_code, error_message, checked_at)
+                       VALUES ($1, $2, $3, $4, $5, $6, $7)""",
+                    [
+                        (
+                            check_data["id"],
+                            check_data["monitor_id"],
+                            check_data.get("status"),
+                            check_data.get("response_time_ms"),
+                            check_data.get("status_code"),
+                            check_data.get("error_message"),
+                            check_data["checked_at"],
+                        )
+                        for check_data in prepared
+                    ],
+                )
+        except Exception:
+            logger.exception("Failed to batch-write %s uptime checks to PG", len(prepared))
+
+        return [check_data["id"] for check_data in prepared]
+
     async def create_uptime_check(
         self,
         monitor_id: uuid.UUID,
@@ -2400,53 +2605,16 @@ class Database:
         status_code: int | None = None,
         error_message: str | None = None
     ) -> uuid.UUID:
-        now = utcnow()
-        check_id = uuid.uuid4()
-        check_data = {
-            "id": check_id,
-            "monitor_id": monitor_id,
-            "status": status,
-            "response_time_ms": response_time_ms,
-            "status_code": status_code,
-            "error_message": error_message,
-            "checked_at": now,
-        }
-
-        if self.cache_enabled and self.cache_service:
-            cached = await self.cache_service.get_entity("uptime", str(monitor_id))
-            if cached:
-                cached["last_check_at"] = now
-                if str(status).lower() == "up":
-                    cached["last_up_at"] = now
-                normalized_status = self._normalize_uptime_status(status)
-                prev_status = cached.get("status")
-                if prev_status != normalized_status:
-                    cached["status"] = normalized_status
-                    cached["status_since"] = now
-                await self.cache_service.set_entity("uptime", str(monitor_id), cached)
-            await self.cache_service.append_series(
-                "uptime_checks", str(monitor_id), check_data, now.timestamp(),
-            )
-        self._status_summary_note(
-            "note_uptime_check",
-            monitor_id,
-            status,
-            response_time_ms,
-            now,
-        )
-
-        try:
-            async with self.pool.acquire() as conn:
-                await conn.execute(
-                    """INSERT INTO uptime_checks
-                       (id, monitor_id, status, response_time_ms, status_code, error_message, checked_at)
-                       VALUES ($1, $2, $3, $4, $5, $6, $7)""",
-                    check_id, monitor_id, status, response_time_ms, status_code, error_message, now
-                )
-                return check_id
-        except Exception:
-            logger.exception("Failed to write uptime check to PG for monitor_id=%s", monitor_id)
-            return check_id
+        ids = await self.create_uptime_checks_batch([
+            {
+                "monitor_id": monitor_id,
+                "status": status,
+                "response_time_ms": response_time_ms,
+                "status_code": status_code,
+                "error_message": error_message,
+            }
+        ])
+        return ids[0]
 
 
     async def get_uptime_stats(self, monitor_id: uuid.UUID, days: int = 90) -> dict:
@@ -2725,7 +2893,13 @@ class Database:
             if old_sid:
                 await self.cache_service.set_index("server_sid", old_sid, str(server_id))
         if success:
-            self._status_summary_note("note_monitor_registry_dirty")
+            registry_relevant_fields = {
+                "name", "hostname", "os", "category", "is_public", "enabled",
+                "maintenance_mode", "maintenance_start_at", "maintenance_end_at",
+                "status", "status_since", "down_since", "last_checkin_at",
+            }
+            if registry_relevant_fields.intersection(kwargs):
+                self._status_summary_note("note_monitor_registry_dirty")
         return success
 
     async def delete_server_monitor(self, server_id: uuid.UUID) -> bool:
@@ -3193,13 +3367,15 @@ class Database:
         try:
             async with self.pool.acquire() as conn:
                 await conn.execute(
-                    """INSERT INTO heartbeat_pings (id, monitor_id, ping_source, pinged_at)
-                       VALUES ($1, $2, $3, $4)""",
+                    """WITH ping_insert AS (
+                           INSERT INTO heartbeat_pings (id, monitor_id, ping_source, pinged_at)
+                           VALUES ($1, $2, $3, $4)
+                           RETURNING id
+                       )
+                       UPDATE heartbeat_monitors
+                          SET last_ping_at = $4
+                        WHERE id = $2""",
                     ping_id, monitor_id, ping_source, now
-                )
-                await conn.execute(
-                    "UPDATE heartbeat_monitors SET last_ping_at = $2 WHERE id = $1",
-                    monitor_id, now
                 )
                 return ping_id
         except Exception:

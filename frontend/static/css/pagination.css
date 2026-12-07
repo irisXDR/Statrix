@@ -98,7 +98,7 @@
 }
 
 .pagination-btn:hover:not(:disabled) {
-    background: rgba(68, 182, 174, 0.1);
+    background: rgba(47, 214, 192, 0.1);
     border-color: var(--primary);
     color: var(--primary);
 }
@@ -181,7 +181,7 @@
 }
 
 .bulk-actions-trigger:hover {
-    background: rgba(68, 182, 174, 0.1);
+    background: rgba(47, 214, 192, 0.1);
     border-color: var(--primary);
     color: var(--primary);
 }
@@ -219,7 +219,7 @@
 }
 
 .bulk-actions-menu-item:hover {
-    background: rgba(68, 182, 174, 0.1);
+    background: rgba(47, 214, 192, 0.1);
     color: var(--primary);
 }
 

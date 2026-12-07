@@ -95,15 +95,25 @@ async def _get_cached_status(cache_key: str) -> dict | None:
 
 
 async def _set_cached_status(cache_key: str, data: dict) -> None:
+    now = utcnow()
     _status_cache_fallback[cache_key] = {
         "data": data,
-        "timestamp": utcnow()
+        "timestamp": now
     }
-    if db.cache_service:
-        try:
-            await db.cache_service.set_status_live(cache_key, data, _CACHE_TTL)
-        except Exception as exc:
-            logger.warning("Failed to write status cache: %s", exc)
+    if not db.cache_service or _CACHE_TTL <= 0:
+        return
+
+    write_interval = max(1, _CACHE_TTL)
+    last_write = _shared_status_write_times.get(cache_key)
+    if last_write is not None and (now - last_write).total_seconds() < write_interval:
+        return
+
+    _shared_status_write_times[cache_key] = now
+    try:
+        await db.cache_service.set_status_live(cache_key, data, _CACHE_TTL)
+    except Exception as exc:
+        _shared_status_write_times.pop(cache_key, None)
+        logger.warning("Failed to write status cache: %s", exc)
 
 
 async def _get_stale_cached_status(cache_key: str) -> dict | None:
@@ -120,6 +130,9 @@ async def _get_stale_cached_status(cache_key: str) -> dict | None:
 
 _background_tasks: set[asyncio.Task] = set()
 _status_refresh_tasks: dict[str, asyncio.Task] = {}
+_shared_status_write_times: dict[str, datetime] = {}
+_incident_fields_lock = asyncio.Lock()
+_incident_fields_cache: dict[str, object] = {"timestamp": None, "data": None}
 
 
 def _track_background_task(task: asyncio.Task) -> None:
@@ -282,7 +295,7 @@ def _determine_overall_status(incidents: list[dict]) -> str:
     return "operational"
 
 
-async def _refresh_incident_fields(payload: dict) -> dict:
+async def _build_incident_fields_snapshot() -> dict:
     incidents, status_incidents = await asyncio.gather(
         db.get_open_incidents(),
         db.get_public_status_incidents(resolved_retention_hours=48),
@@ -293,11 +306,50 @@ async def _refresh_incident_fields(payload: dict) -> dict:
         _format_incident_payloads(status_incidents, include_resolved_retention=True),
         return_exceptions=False
     )
+    return {
+        "incidents": incident_data,
+        "status_incidents": status_incident_data,
+        "status": _determine_overall_status(incidents),
+    }
 
+
+async def _get_incident_fields_snapshot() -> dict:
+    ttl = max(0, int(getattr(settings, "PUBLIC_INCIDENT_CACHE_TTL_SECONDS", 2) or 0))
+    now = utcnow()
+    cached_at = _incident_fields_cache.get("timestamp")
+    cached_data = _incident_fields_cache.get("data")
+    if (
+        ttl > 0
+        and isinstance(cached_at, datetime)
+        and cached_data is not None
+        and (now - cached_at).total_seconds() < ttl
+    ):
+        return cached_data
+
+    async with _incident_fields_lock:
+        now = utcnow()
+        cached_at = _incident_fields_cache.get("timestamp")
+        cached_data = _incident_fields_cache.get("data")
+        if (
+            ttl > 0
+            and isinstance(cached_at, datetime)
+            and cached_data is not None
+            and (now - cached_at).total_seconds() < ttl
+        ):
+            return cached_data
+
+        snapshot = await _build_incident_fields_snapshot()
+        _incident_fields_cache["timestamp"] = now
+        _incident_fields_cache["data"] = snapshot
+        return snapshot
+
+
+async def _refresh_incident_fields(payload: dict) -> dict:
+    snapshot = await _get_incident_fields_snapshot()
     refreshed = dict(payload)
-    refreshed["incidents"] = incident_data
-    refreshed["status_incidents"] = status_incident_data
-    refreshed["status"] = _determine_overall_status(incidents)
+    refreshed["incidents"] = snapshot["incidents"]
+    refreshed["status_incidents"] = snapshot["status_incidents"]
+    refreshed["status"] = snapshot["status"]
     return refreshed
 
 

@@ -1,6 +1,7 @@
 # This file is a part of Statrix
 # Coding : Priyanshu Dey [@irisXDR]
 
+import asyncio
 import base64
 import gzip
 import json
@@ -20,6 +21,14 @@ _MAX_PAYLOAD_BYTES = 65_536          # 64 KB raw payload
 _MAX_DECOMPRESSED_BYTES = 524_288    # 512 KB after gzip decompression
 _AGENT_MIN_INTERVAL_SECONDS = 30     # min seconds between requests per SID
 _agent_last_seen: dict[str, float] = {}
+
+
+def _decode_agent_payload(encoded: str) -> dict:
+    decoded = base64.b64decode(encoded)
+    decompressed = gzip.decompress(decoded)
+    if len(decompressed) > _MAX_DECOMPRESSED_BYTES:
+        raise ValueError("Decompressed payload too large")
+    return json.loads(decompressed.decode("utf-8"))
 
 
 def _mask_sid(sid: str) -> str:
@@ -43,12 +52,12 @@ async def receive_agent_data(j: str = Form(...)):
         if len(j) > _MAX_PAYLOAD_BYTES:
             return {"status": "error", "message": "Payload too large"}
 
-        decoded = base64.b64decode(j)
-        decompressed = gzip.decompress(decoded)
-        if len(decompressed) > _MAX_DECOMPRESSED_BYTES:
-            return {"status": "error", "message": "Decompressed payload too large"}
-
-        data = json.loads(decompressed.decode("utf-8"))
+        try:
+            data = await asyncio.to_thread(_decode_agent_payload, j)
+        except ValueError as exc:
+            if "Decompressed payload too large" in str(exc):
+                return {"status": "error", "message": "Decompressed payload too large"}
+            raise
 
         return await _process_server_payload(data, source="v2")
 
@@ -139,17 +148,25 @@ async def _process_server_payload(data: dict, source: str = "v2"):
         disk_percent=disk_percent,
     )
 
+    incoming_metadata = {
+        "os": _safe_str(data.get("os")),
+        "kernel": _safe_str(data.get("kernel")),
+        "hostname": _safe_str(data.get("hostname")),
+        "cpu_model": _safe_str(data.get("cpumodel")),
+        "cpu_sockets": _safe_int(data.get("cpusockets")),
+        "cpu_cores": _safe_int(data.get("cpucores")),
+        "cpu_threads": _safe_int(data.get("cputhreads")),
+        "ram_size": _safe_int(data.get("ramsize")),
+        "ram_swap_size": _safe_int(data.get("ramswapsize")),
+    }
+    changed_metadata = {
+        key: value
+        for key, value in incoming_metadata.items()
+        if value is not None and server.get(key) != value
+    }
     await db.update_server_monitor(
         server["id"],
-        os=_safe_str(data.get("os")),
-        kernel=_safe_str(data.get("kernel")),
-        hostname=_safe_str(data.get("hostname")),
-        cpu_model=_safe_str(data.get("cpumodel")),
-        cpu_sockets=_safe_int(data.get("cpusockets")),
-        cpu_cores=_safe_int(data.get("cpucores")),
-        cpu_threads=_safe_int(data.get("cputhreads")),
-        ram_size=_safe_int(data.get("ramsize")),
-        ram_swap_size=_safe_int(data.get("ramswapsize")),
+        **changed_metadata,
         last_report_at=now,
     )
     await handle_checkin(

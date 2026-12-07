@@ -33,6 +33,41 @@ _COMPRESSION_RECONCILE_GRACE_SECONDS = 180
 _COMPRESSION_RECONCILE_JOB_ID = "compression_reconcile"
 _COMPRESSION_STARTUP_JOB_ID = "compression_startup_recovery"
 
+_probe_clients: dict[bool, httpx.AsyncClient] = {}
+_probe_clients_lock = asyncio.Lock()
+
+
+async def _get_probe_client(verify_ssl: bool) -> httpx.AsyncClient:
+    """Return a shared HTTP client so probes reuse TLS/TCP connections."""
+    verify = bool(verify_ssl)
+    client = _probe_clients.get(verify)
+    if client is not None:
+        return client
+    async with _probe_clients_lock:
+        client = _probe_clients.get(verify)
+        if client is None:
+            max_concurrency = max(1, int(getattr(settings, "UPTIME_PROBE_CONCURRENCY", 10) or 10))
+            client = httpx.AsyncClient(
+                verify=verify,
+                limits=httpx.Limits(
+                    max_connections=max_concurrency,
+                    max_keepalive_connections=max_concurrency,
+                    keepalive_expiry=30,
+                ),
+                headers={"User-Agent": "Statrix-Monitor/1.0"},
+            )
+            _probe_clients[verify] = client
+    return client
+
+
+async def _close_probe_clients() -> None:
+    clients = list(_probe_clients.values())
+    _probe_clients.clear()
+    await asyncio.gather(
+        *(client.aclose() for client in clients),
+        return_exceptions=True,
+    )
+
 
 def _floor_to_minute(dt: datetime) -> datetime:
     return dt.replace(second=0, microsecond=0)
@@ -60,53 +95,77 @@ def _monitor_target(monitor: dict, monitor_type: str) -> str:
     return monitor.get("sid") or ""
 
 
-async def _probe_uptime_target(monitor: dict) -> bool:
+async def _probe_uptime_target(monitor: dict) -> dict:
+    """Probe one target and return a check row without performing DB/Redis I/O."""
     url = monitor.get("target", "")
     timeout_seconds = max(5.0, min(60.0, float(monitor.get("timeout") or 5)))
     try:
-        async with httpx.AsyncClient(
+        client = await _get_probe_client(bool(monitor.get("verify_ssl", True)))
+        response = await client.get(
+            url,
             timeout=timeout_seconds,
             follow_redirects=bool(monitor.get("follow_redirects", True)),
-            verify=bool(monitor.get("verify_ssl", True)),
-        ) as client:
-            response = await client.get(url)
-            elapsed_ms = None
-            try:
-                elapsed_ms = int(round(response.elapsed.total_seconds() * 1000))
-            except Exception:
-                logger.debug("Failed to compute response elapsed time for %s", url, exc_info=True)
-            try:
-                status_str = "up" if 200 <= response.status_code < 400 else "down"
-                await db.create_uptime_check(
-                    monitor["id"],
-                    status=status_str,
-                    response_time_ms=elapsed_ms,
-                    status_code=response.status_code,
-                )
-            except Exception:
-                logger.debug("Failed to record uptime check for monitor %s", monitor["id"], exc_info=True)
-            return 200 <= response.status_code < 400
-    except Exception:
+        )
+        elapsed_ms = None
         try:
-            await db.create_uptime_check(
-                monitor["id"], status="down", error_message="Connection failed"
-            )
+            elapsed_ms = int(round(response.elapsed.total_seconds() * 1000))
         except Exception:
-            logger.debug("Failed to record down check after connection error for monitor %s", monitor["id"], exc_info=True)
-        return False
+            logger.debug("Failed to compute response elapsed time for %s", url, exc_info=True)
+        return {
+            "monitor_id": monitor["id"],
+            "status": "up" if 200 <= response.status_code < 400 else "down",
+            "response_time_ms": elapsed_ms,
+            "status_code": response.status_code,
+            "error_message": None,
+        }
+    except Exception:
+        return {
+            "monitor_id": monitor["id"],
+            "status": "down",
+            "response_time_ms": None,
+            "status_code": None,
+            "error_message": "Connection failed",
+        }
 
 
 async def _probe_all_uptime_monitors(monitors: list) -> dict[str, bool]:
     if not monitors:
         return {}
-    tasks = []
-    keys = []
-    for m in monitors:
-        key = _monitor_key(m["id"])
-        keys.append(key)
-        tasks.append(_probe_uptime_target(m))
-    results = await asyncio.gather(*tasks, return_exceptions=True)
-    return {keys[i]: (results[i] is True) for i in range(len(keys))}
+
+    max_concurrency = max(1, int(getattr(settings, "UPTIME_PROBE_CONCURRENCY", 10) or 10))
+    semaphore = asyncio.Semaphore(max_concurrency)
+
+    async def _bounded_probe(monitor: dict) -> dict:
+        async with semaphore:
+            return await _probe_uptime_target(monitor)
+
+    keys = [_monitor_key(m["id"]) for m in monitors]
+    results = await asyncio.gather(
+        *[_bounded_probe(m) for m in monitors],
+        return_exceptions=True,
+    )
+
+    statuses: dict[str, bool] = {}
+    check_rows: list[dict] = []
+    for key, monitor, result in zip(keys, monitors, results):
+        if isinstance(result, Exception):
+            logger.debug("Uptime probe task failed for monitor %s", monitor.get("id"), exc_info=result)
+            result = {
+                "monitor_id": monitor["id"],
+                "status": "down",
+                "response_time_ms": None,
+                "status_code": None,
+                "error_message": "Connection failed",
+            }
+        statuses[key] = result.get("status") == "up"
+        check_rows.append(result)
+
+    try:
+        await db.create_uptime_checks_batch(check_rows)
+    except Exception:
+        logger.exception("Failed to batch-record uptime checks")
+
+    return statuses
 
 
 async def _run_monitor_sweep() -> None:
@@ -165,6 +224,34 @@ async def _run_monitor_sweep() -> None:
                 incidents_by_monitor[_monitor_key(mid)] = inc
 
         minute_records = []
+        up_touch_ids = []
+
+        live_state_requests = []
+        for monitor, db_type, _display_type in all_monitors:
+            monitor_id = monitor.get("id")
+            if not monitor_id or monitor.get("maintenance_mode"):
+                continue
+            key = _monitor_key(monitor_id)
+            if db_type == "uptime" and probe_results.get(key, False):
+                continue
+            cache_kind = (
+                "uptime"
+                if db_type == "uptime"
+                else ("server" if db_type == "server" else "heartbeat")
+            )
+            live_state_requests.append((key, cache_kind, monitor_id))
+
+        live_state_results = await asyncio.gather(
+            *[db.get_cached_monitor_state(kind, monitor_id) for _key, kind, monitor_id in live_state_requests],
+            return_exceptions=True,
+        )
+        live_states = {}
+        for (key, _kind, monitor_id), result in zip(live_state_requests, live_state_results):
+            if isinstance(result, Exception):
+                logger.debug("Failed to prefetch monitor state for %s", monitor_id, exc_info=result)
+                live_states[key] = {}
+            else:
+                live_states[key] = result or {}
 
         for monitor, db_type, display_type in all_monitors:
             monitor_id = monitor.get("id")
@@ -212,17 +299,11 @@ async def _run_monitor_sweep() -> None:
                                 logger.exception(
                                     "Failed to resolve incident for %s", name
                                 )
-                    await db.update_monitor_status(
-                        cache_kind,
-                        monitor_id,
-                        "up",
-                        last_checkin_at=last_checkin,
-                        down_since=None,
-                    )
+                    up_touch_ids.append(monitor_id)
                     minute_records.append((monitor_id, now_minute, "up"))
                     continue
 
-            live = await db.get_cached_monitor_state(cache_kind, monitor_id)
+            live = live_states.get(key) or {}
             last_checkin_at = live.get("last_checkin_at") if live else monitor.get("last_checkin_at")
             current_status = live.get("status", "unknown") if live else monitor.get("status", "unknown")
 
@@ -297,6 +378,9 @@ async def _run_monitor_sweep() -> None:
                             _alerted_monitors.add(key)
                 else:
                     minute_records.append((monitor_id, now_minute, "down"))
+
+        if up_touch_ids:
+            await db.touch_uptime_monitors_up_batch(up_touch_ids, now_minute)
 
         if minute_records:
             await db.write_monitor_minutes_batch(minute_records)
@@ -538,6 +622,11 @@ def stop_monitor_loop() -> None:
     if _scheduler is not None:
         _scheduler.shutdown(wait=False)
         _scheduler = None
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(_close_probe_clients())
+    except RuntimeError:
+        pass
 
 
 async def handle_checkin(
@@ -558,10 +647,7 @@ async def handle_checkin(
             for inc in open_incidents:
                 if _monitor_key(inc.get("monitor_id")) == key:
                     await db.resolve_incident(inc["id"])
-                    notifications_enabled = True
-                    m = await db.get_cached_monitor_state(cache_kind, monitor_id)
-                    if m:
-                        notifications_enabled = m.get("notifications_enabled", True)
+                    notifications_enabled = monitor.get("notifications_enabled", True)
                     if notifications_enabled:
                         await send_up_alert(
                             monitor_name=name,
@@ -575,10 +661,18 @@ async def handle_checkin(
         except Exception:
             logger.exception("Failed to resolve incident for %s", name)
 
-    await db.update_monitor_status(
-        cache_kind, monitor_id, "up", last_checkin_at=now_minute, down_since=None
+    last_checkin_at = monitor.get("last_checkin_at")
+    status_already_current = (
+        current_status == "up"
+        and isinstance(last_checkin_at, datetime)
+        and _floor_to_minute(last_checkin_at) == now_minute
     )
+    if not status_already_current:
+        await db.update_monitor_status(
+            cache_kind, monitor_id, "up", last_checkin_at=now_minute, down_since=None
+        )
 
-    await db.write_monitor_minute(monitor_id, now_minute, "up")
+    minute_existed = await db.write_monitor_minute(monitor_id, now_minute, "up")
 
-    invalidate_status_cache()
+    if current_status == "down" or not status_already_current or not minute_existed:
+        invalidate_status_cache()
